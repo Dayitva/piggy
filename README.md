@@ -1,0 +1,107 @@
+# Piggy
+
+A physical coin slot that buys tokenized stock. A [Baochip-1x](https://www.baochip.com/) on a
+Dabao board sits behind the slot, holds a key that never leaves the chip, and signs a message
+every time a coin drops. A contract on Base checks the signature and buys stock for the owner.
+
+![The live page: a pig, a coin counter, the four steps each coin goes through, and a receipt tape](docs/piggy-page.png)
+
+## How it works
+
+1. **A coin drops.** It briefly connects the coin pin to ground.
+2. **The chip signs.** The chip keeps one number, the count of coins ever dropped, and signs
+   the new total with its secp256k1 key.
+3. **Anyone relays it.** A small program on a nearby computer reads the signature over USB and
+   submits it. The relay only pays gas; it cannot change what is bought or who receives it.
+4. **The contract buys.** `PiggyBank` checks the signature, pulls the owner's USDC (inside a
+   per-coin price and a daily coin limit the owner set) and buys stock straight into the
+   owner's wallet.
+
+Signing a running total, rather than one message per coin, means one signature settles every
+coin dropped while the pig was offline, lost messages do not matter, and replay is impossible.
+
+Friends can join in: anyone can **feed** a pig (pay for stock for its owner; the physical pig
+beeps), or **pledge** to match the next N coins with their own money.
+
+## How it uses the chip
+
+| Part of the Baochip-1x | What it does here |
+| --- | --- |
+| BIO core A | Latches the coin pulse in hardware, so a contact of any length is caught. `piggy selftest` proves it catches a ~93 microsecond pulse. |
+| BIO core B | Generates the 2.7 kHz tone, and fires the self-test pulse at the coin pin. |
+| TRNG | Generates the device key on first boot. |
+| RRAM data slots | Hold the key, the contract the pig is bound to, the coin count and pin settings. |
+| One-way counters | The bootloader autostart flag. Optionally the coin count, so it can never be rolled back (off by default). |
+| Main CPU, Xous, Rust | secp256k1 signing and Keccak in software, the USB serial protocol. |
+
+Signing is done in software; the chip's public-key accelerator is not used.
+
+## What has been run, and what has not
+
+- The firmware runs on a real Dabao board: key generation, signing, the BIO coin latch and its
+  self-test, persistence across restarts, autostart.
+- The whole path has run with the real board on a local chain and on Base Sepolia.
+- Not yet done with a physical coin: coins so far come from the `piggy drop` command and the
+  self-test pulse. The tone output has not been listened to.
+- Paying from a browser wallet is checked with a simulated wallet, not a real one.
+- Base Sepolia uses stand-in dollars and stocks that anyone can mint, and a fixed-price
+  stand-in exchange.
+- A swap adapter for the real stock tokens on Base mainnet (`AerodromeStockSwap.sol`) passes
+  its tests against a mainnet fork. It is not deployed.
+- Nothing here is audited. Do not use it with real money.
+
+## Try it without a board
+
+Needs Node 22+ and [Foundry](https://getfoundry.sh).
+
+```sh
+cd app
+npm install
+npm run chain                 # shell 1: a local chain
+npm run deploy:local          # shell 2
+npm run setup -- --sim        # adopt a software stand-in for the chip
+npm run live -- --sim         # then open http://localhost:3005
+```
+
+Press space on the page to drop a coin.
+
+## Tests
+
+```sh
+cd contracts && forge test                 # 27 contract tests
+cd app && npm run e2e                      # 22 end-to-end checks (needs `npm run chain`)
+cd app && npm run test:ui                  # 20 browser checks (see app/scripts/ui-test.mjs)
+# the swap adapter against real Base mainnet state (Foundry 1.9 or later):
+cd contracts && BASE_RPC_URL=https://mainnet.base.org forge test --hardfork base:Denim
+```
+
+## With a board
+
+1. Build and load the firmware: see [firmware/README.md](firmware/README.md).
+2. Wire the coin sensor between PB4 (header pin 34) and GND (pin 33). Optionally an LED or
+   buzzer between PB3 (pin 32) and GND.
+3. `npm run setup` then `npm run live` in `app` (leave out `--sim`).
+
+For Base Sepolia, copy `app/.env.example` to `app/.env`, fill it in, and use the
+`:sepolia` commands described in [app/README.md](app/README.md).
+
+## Where things are
+
+| Path | What |
+| --- | --- |
+| `firmware/piggybank` | The firmware (Rust, Xous) |
+| `contracts` | `PiggyBank.sol`, its tests, the mainnet swap adapter, test stand-ins |
+| `app` | Relay, live page, software stand-in for the chip, tests |
+
+## Notes
+
+- Tokenized stocks give price exposure only. They carry no voting or other shareholder rights.
+- Coinbase's tokenized stocks are only available to people in eligible countries outside the
+  United States.
+- The private keys that appear in this repository are the well-known public test keys of local
+  development chains. They hold nothing.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Vendored libraries under `contracts/lib` (OpenZeppelin Contracts 5.7.0, forge-std 1.17.0) keep their own
+licences. The firmware builds against [Xous](https://github.com/betrusted-io/xous-core).

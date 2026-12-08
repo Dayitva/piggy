@@ -1,0 +1,64 @@
+# Piggy bank firmware
+
+Rust firmware for the Baochip Dabao board, running on Xous. Source is in `piggybank/`:
+
+| File | What it holds |
+| --- | --- |
+| `src/main.rs` | Start-up, the coin thread, the USB serial command loop |
+| `src/pigbio.rs` | The two BIO programs (coin latch, voice) and their host-side driver |
+| `src/piggy.rs` | Key, coin count, signing, persistent state, the optional one-way counter |
+
+## Build
+
+Needs Rust (tested with 1.97.1), git, and about 2 GB of disk.
+
+```sh
+./build.sh
+```
+
+The first run clones [xous-core](https://github.com/betrusted-io/xous-core) at the commit in
+`XOUS_COMMIT` and installs the Xous target into your Rust toolchain. Xous apps are built inside
+the xous-core tree, so the script copies `piggybank/` into `xous-core/apps-dabao/` and runs
+`cargo xtask dabao piggybank`. The three images land in `out/`.
+
+If your Rust version has no matching Xous target, `cargo xtask install-toolkit` will say so;
+install a Rust version listed at https://github.com/betrusted-io/rust/releases.
+
+## Load it onto the board
+
+```sh
+./flash.sh          # loader, kernel and app (first time)
+./flash.sh apps     # app only
+```
+
+The script is written for macOS (it looks for the `BAOCHIP` drive under `/Volumes` and the
+board's serial port under `/dev/cu.usbmodem*`). The board must be in bootloader mode the first
+time: plug it in, or press RESET, and it appears as a USB drive called `BAOCHIP`. Once the piggy
+bank firmware is running, later updates need no button press.
+
+On other systems: copy `out/*.uf2` onto the `BAOCHIP` drive, eject it, then send `boot` on the
+board's serial port (1,000,000 baud) or press PROG.
+
+The images are signed with Xous's public developer key, so the board runs in developer mode.
+
+## Talk to it
+
+Open the board's serial port at 1,000,000 baud and type, ending each line with a newline:
+
+```
+piggy id          address, coin count and the contract it is bound to
+piggy hw          which chip features are in use
+piggy selftest    fire a ~93 microsecond pulse at the coin latch; no coin is counted
+piggy drop        count one coin, as if the sensor fired
+piggy oink 3      three beeps
+piggy autostart on    start the piggy bank as soon as the board has power
+```
+
+The full list is at the top of `piggybank/src/main.rs`.
+
+## Wiring
+
+| What | Header pins |
+| --- | --- |
+| Coin sensor | PB4 (pin 34) to GND (pin 33). Any contact, however brief, counts one coin. |
+| LED, active buzzer or passive piezo | PB3 (pin 32) to GND (pin 33). An LED needs a resistor (about 330 ohm). |

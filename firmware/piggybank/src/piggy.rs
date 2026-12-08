@@ -1,0 +1,312 @@
+use bao1x_api::IoxPort;
+use bao1x_hal_service::trng::Trng;
+use k256::ecdsa::SigningKey;
+use keystore::Keystore;
+use sha3::{Digest, Keccak256};
+
+// State lives in the chip's application data slots (32 bytes each, in on-chip RRAM).
+const SLOT_BASE: usize = 1024;
+const SLOT_MARK: usize = SLOT_BASE;
+const SLOT_KEY: usize = SLOT_BASE + 1;
+const SLOT_DOMAIN: usize = SLOT_BASE + 2;
+// The coin count alternates between two slots so a power cut mid-write can never lose it:
+// whichever slot holds the larger valid value wins.
+const SLOT_COUNT_A: usize = SLOT_BASE + 3;
+const SLOT_COUNT_B: usize = SLOT_BASE + 4;
+const SLOT_CONFIG: usize = SLOT_BASE + 5;
+
+// Optional tamper-proof coin count: the chip's one-way counters. They can only go up, even
+// if the firmware is replaced, but each is good for about 10,000 increments and can never be
+// reset, so this mode is opt-in. Counters 192..224 are chained: 32 x 9,900 coins.
+const OWC_FIRST: usize = 192;
+const OWC_COUNT: usize = 32;
+const OWC_FULL: u32 = 9_900;
+/// Largest catch-up allowed when switching an already-used pig to hardware counting.
+const OWC_MAX_CATCH_UP: u64 = 400;
+pub const HARDWARE_CONFIRM: &str = "PERMANENT";
+
+const MARK: &[u8; 32] = b"PIGGYBANK-STATE-v1\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+const DEFAULT_PORT: u8 = 1; // PB
+const DEFAULT_PIN: u8 = 4; // PB4 = header pin 34, next to GND on pin 33
+// Reaction output (LED or active buzzer): config bytes 2,3 hold port/pin once byte 4 is 1.
+const DEFAULT_OUT_PORT: u8 = 1; // PB
+const DEFAULT_OUT_PIN: u8 = 3; // PB3 = header pin 32, on the other side of the same GND pin
+
+pub struct Piggy {
+    store: Keystore,
+    key: SigningKey,
+    address: [u8; 20],
+    domain: [u8; 32],
+    total: u64,
+    port: u8,
+    pin: u8,
+    out_port: u8,
+    out_pin: u8,
+    hardware_count: bool,
+}
+
+impl Piggy {
+    pub fn load(xns: &xous_names::XousNames) -> Self {
+        let store = Keystore::new(xns);
+        let fresh = store.read_app_key(SLOT_MARK).map(|m| &m != MARK).unwrap_or(true);
+        if fresh {
+            log::info!("first run: generating device key");
+            let trng = Trng::new(xns).expect("no TRNG");
+            let key_bytes = loop {
+                let mut candidate = [0u8; 32];
+                for chunk in candidate.chunks_mut(4) {
+                    chunk.copy_from_slice(&trng.get_u32().expect("TRNG failed").to_le_bytes());
+                }
+                if SigningKey::from_slice(&candidate).is_ok() {
+                    break candidate;
+                }
+            };
+            store.write_app_key(SLOT_KEY, &key_bytes).expect("can't store key");
+            store.write_app_key(SLOT_DOMAIN, &[0u8; 32]).expect("can't store domain");
+            store.write_app_key(SLOT_COUNT_A, &encode_count(0)).expect("can't store count");
+            store.write_app_key(SLOT_COUNT_B, &encode_count(0)).expect("can't store count");
+            let mut cfg = [0u8; 32];
+            cfg[0] = DEFAULT_PORT;
+            cfg[1] = DEFAULT_PIN;
+            store.write_app_key(SLOT_CONFIG, &cfg).expect("can't store config");
+            // written last: a half-finished first run starts over
+            store.write_app_key(SLOT_MARK, MARK).expect("can't store marker");
+        }
+        let key_bytes = store.read_app_key(SLOT_KEY).expect("can't read key");
+        let key = SigningKey::from_slice(&key_bytes).expect("stored key is invalid");
+        let domain = store.read_app_key(SLOT_DOMAIN).expect("can't read domain");
+        let a = store.read_app_key(SLOT_COUNT_A).ok().and_then(|s| decode_count(&s));
+        let b = store.read_app_key(SLOT_COUNT_B).ok().and_then(|s| decode_count(&s));
+        let total = a.unwrap_or(0).max(b.unwrap_or(0));
+        let cfg = store.read_app_key(SLOT_CONFIG).expect("can't read config");
+        let (port, pin) = if cfg[0] <= 5 && cfg[1] <= 15 { (cfg[0], cfg[1]) } else { (DEFAULT_PORT, DEFAULT_PIN) };
+        let (out_port, out_pin) =
+            if cfg[4] == 1 && cfg[2] <= 5 && cfg[3] <= 15 { (cfg[2], cfg[3]) } else { (DEFAULT_OUT_PORT, DEFAULT_OUT_PIN) };
+
+        let public = key.verifying_key().to_encoded_point(false);
+        let hash = Keccak256::digest(&public.as_bytes()[1..]);
+        let mut address = [0u8; 20];
+        address.copy_from_slice(&hash[12..]);
+        let hardware_count = cfg[5] == 1;
+        let mut me = Piggy { store, key, address, domain, total, port, pin, out_port, out_pin, hardware_count };
+        if hardware_count {
+            me.total = me.hw_total().expect("can't read the one-way counters");
+        }
+        me
+    }
+
+    pub fn sensor_pin(&self) -> (IoxPort, u8) { (port_from(self.port), self.pin) }
+
+    pub fn reaction_pin(&self) -> (IoxPort, u8) { (port_from(self.out_port), self.out_pin) }
+
+    fn hw_total(&self) -> Option<u64> {
+        let mut sum = 0u64;
+        for i in OWC_FIRST..OWC_FIRST + OWC_COUNT {
+            sum += self.store.get_owc(i).ok()? as u64;
+        }
+        Some(sum)
+    }
+
+    /// Burn one count. Fills the chained counters in order.
+    fn hw_inc(&self) -> bool {
+        for i in OWC_FIRST..OWC_FIRST + OWC_COUNT {
+            match self.store.get_owc(i) {
+                Ok(v) if v < OWC_FULL => return unsafe { self.store.inc_owc(i) }.is_ok(),
+                Ok(_) => continue,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    pub fn counter_line(&self) -> String {
+        let used = self.hw_total().map(|v| v.to_string()).unwrap_or_else(|| "?".to_string());
+        format!(
+            "PIGGY counter mode={} total={} hardware_used={} hardware_capacity={}",
+            if self.hardware_count { "hardware" } else { "stored" },
+            self.total,
+            used,
+            OWC_COUNT as u32 * OWC_FULL
+        )
+    }
+
+    /// Switch to the one-way counters. Irreversible: the counts spent can never be recovered.
+    fn enable_hardware_count(&mut self) -> String {
+        if self.hardware_count {
+            return self.counter_line();
+        }
+        let Some(mut hw) = self.hw_total() else {
+            return "PIGGY error could not read the one-way counters".to_string();
+        };
+        if self.total > hw + OWC_MAX_CATCH_UP {
+            return format!("PIGGY error this pig has counted {} coins; catching the hardware counter up from {} would burn too much of it", self.total, hw);
+        }
+        // the hardware count must never be below a total this pig has already signed
+        while hw < self.total {
+            if !self.hw_inc() {
+                return "PIGGY error a one-way counter refused to increment".to_string();
+            }
+            hw += 1;
+        }
+        if !self.save_config(None, None, true) {
+            return "PIGGY error could not save the setting".to_string();
+        }
+        self.hardware_count = true;
+        self.total = hw;
+        self.counter_line()
+    }
+
+    fn save_pins(&mut self, sensor: Option<(u8, u8)>, out: Option<(u8, u8)>) -> bool {
+        let hw = self.hardware_count;
+        self.save_config(sensor, out, hw)
+    }
+
+    fn save_config(&mut self, sensor: Option<(u8, u8)>, out: Option<(u8, u8)>, hardware: bool) -> bool {
+        let (port, pin) = sensor.unwrap_or((self.port, self.pin));
+        let (out_port, out_pin) = out.unwrap_or((self.out_port, self.out_pin));
+        if (port, pin) == (out_port, out_pin) {
+            return false;
+        }
+        let mut cfg = [0u8; 32];
+        cfg[..6].copy_from_slice(&[port, pin, out_port, out_pin, 1, hardware as u8]);
+        self.store.write_app_key(SLOT_CONFIG, &cfg).is_ok()
+    }
+
+    /// One coin fell. Persist the new total first, then sign it.
+    pub fn coin(&mut self) -> String {
+        if self.hardware_count {
+            if !self.hw_inc() {
+                return "PIGGY error the one-way counter is used up or failed".to_string();
+            }
+            match self.hw_total() {
+                Some(t) => self.total = t,
+                None => return "PIGGY error could not read the one-way counters".to_string(),
+            }
+            return self.coins_line();
+        }
+        let next = self.total + 1;
+        let a = self.store.read_app_key(SLOT_COUNT_A).ok().and_then(|s| decode_count(&s));
+        let b = self.store.read_app_key(SLOT_COUNT_B).ok().and_then(|s| decode_count(&s));
+        // overwrite the older (or damaged) copy, keep the newer one intact
+        let slot = match (a, b) {
+            (Some(a), Some(b)) if a <= b => SLOT_COUNT_A,
+            (Some(_), Some(_)) => SLOT_COUNT_B,
+            (None, _) => SLOT_COUNT_A,
+            (_, None) => SLOT_COUNT_B,
+        };
+        if self.store.write_app_key(slot, &encode_count(next)).is_err() {
+            return "PIGGY error could not save the coin count".to_string();
+        }
+        self.total = next;
+        self.coins_line()
+    }
+
+    pub fn id_line(&self) -> String {
+        format!("PIGGY id addr=0x{} total={} domain=0x{}", hex::encode(self.address), self.total, hex::encode(self.domain))
+    }
+
+    fn coins_line(&self) -> String {
+        let mut h = Keccak256::new();
+        h.update(self.domain);
+        h.update(b"coins");
+        h.update(self.total.to_be_bytes());
+        format!("PIGGY coins total={} sig=0x{}", self.total, self.sign(&h.finalize()))
+    }
+
+    pub fn command(&mut self, line: &str) -> Option<String> {
+        let mut parts = line.split_whitespace();
+        if parts.next() != Some("piggy") {
+            return None;
+        }
+        Some(match (parts.next(), parts.next(), parts.next()) {
+            (Some("id"), None, _) => self.id_line(),
+            (Some("coins"), None, _) => self.coins_line(),
+            (Some("drop"), None, _) => self.coin(),
+            (Some("counter"), None, _) => self.counter_line(),
+            (Some("counter"), Some("hardware"), Some(word)) if word == HARDWARE_CONFIRM => self.enable_hardware_count(),
+            (Some("counter"), Some("hardware"), _) => format!(
+                "PIGGY error this permanently uses up one-way counters on the chip and cannot be undone. To go ahead: piggy counter hardware {}",
+                HARDWARE_CONFIRM
+            ),
+            (Some("domain"), Some(arg), None) => match parse_hex::<32>(arg) {
+                Some(d) if self.store.write_app_key(SLOT_DOMAIN, &d).is_ok() => {
+                    self.domain = d;
+                    "PIGGY domain ok".to_string()
+                }
+                Some(_) => "PIGGY error could not save the domain".to_string(),
+                None => "PIGGY error domain must be 64 hex characters".to_string(),
+            },
+            (Some("adopt"), Some(arg), None) => match parse_hex::<20>(arg) {
+                Some(owner) => {
+                    let mut h = Keccak256::new();
+                    h.update(self.domain);
+                    h.update(b"adopt");
+                    h.update(owner);
+                    h.update(self.total.to_be_bytes());
+                    format!(
+                        "PIGGY adopt owner=0x{} total={} sig=0x{}",
+                        hex::encode(owner),
+                        self.total,
+                        self.sign(&h.finalize())
+                    )
+                }
+                None => "PIGGY error owner must be 40 hex characters".to_string(),
+            },
+            (Some(which @ ("pin" | "out")), Some(port), Some(pin)) => {
+                let port_idx = ["PA", "PB", "PC", "PD", "PE", "PF"].iter().position(|p| p.eq_ignore_ascii_case(port));
+                match (port_idx, pin.parse::<u8>()) {
+                    (Some(p), Ok(n)) if n <= 15 => {
+                        let choice = Some((p as u8, n));
+                        let saved = if which == "pin" { self.save_pins(choice, None) } else { self.save_pins(None, choice) };
+                        if saved {
+                            format!("PIGGY {} ok port={} pin={} (restart the board to apply)", which, port.to_uppercase(), n)
+                        } else {
+                            "PIGGY error could not save (the coin pin and the output pin must differ)".to_string()
+                        }
+                    }
+                    _ => "PIGGY error usage: piggy pin|out <PA..PF> <0-15>".to_string(),
+                }
+            }
+            _ => "PIGGY error commands: id | hw | selftest | counter | coins | drop | oink [n] | domain <hex> | adopt <hex> | pin|out <port> <n> | reboot".to_string(),
+        })
+    }
+
+    /// 65-byte r || s || v, v = 27/28, low-s. The format `ecrecover` expects.
+    fn sign(&self, digest: &[u8]) -> String {
+        let (sig, recid) = self.key.sign_prehash_recoverable(digest).expect("signing failed");
+        let mut out = [0u8; 65];
+        out[..64].copy_from_slice(&sig.to_bytes());
+        out[64] = 27 + recid.to_byte();
+        hex::encode(out)
+    }
+}
+
+fn encode_count(total: u64) -> [u8; 32] {
+    let mut s = [0u8; 32];
+    s[..8].copy_from_slice(&total.to_le_bytes());
+    s[8..16].copy_from_slice(&(!total).to_le_bytes());
+    s
+}
+
+fn decode_count(s: &[u8; 32]) -> Option<u64> {
+    let total = u64::from_le_bytes(s[..8].try_into().unwrap());
+    let check = u64::from_le_bytes(s[8..16].try_into().unwrap());
+    if check == !total { Some(total) } else { None }
+}
+
+fn parse_hex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let s = s.strip_prefix("0x").unwrap_or(s);
+    let mut out = [0u8; N];
+    if s.len() != N * 2 || hex::decode_to_slice(s, &mut out).is_err() { None } else { Some(out) }
+}
+
+fn port_from(i: u8) -> IoxPort {
+    match i {
+        0 => IoxPort::PA,
+        1 => IoxPort::PB,
+        2 => IoxPort::PC,
+        3 => IoxPort::PD,
+        4 => IoxPort::PE,
+        _ => IoxPort::PF,
+    }
+}

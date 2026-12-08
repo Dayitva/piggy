@@ -1,0 +1,53 @@
+{
+  "_generated": "by app/scripts/export-stocks.ts from app/src/stocks.ts — do not edit",
+  "stockDecimals": 8,
+  "usdcDecimals": 6,
+  "tickers": [
+    "NVDA",
+    "GOOGL",
+    "MSFT",
+    "AMZN",
+    "AAPL",
+    "META",
+    "TSLA",
+    "MSTR",
+    "SNDK",
+    "SPCX"
+  ],
+  "symbols": [
+    "NVDAc",
+    "GOOGLc",
+    "MSFTc",
+    "AMZNc",
+    "AAPLc",
+    "METAc",
+    "TSLAc",
+    "MSTRc",
+    "SNDKc",
+    "SPCXc"
+  ],
+  "names": [
+    "NVIDIA",
+    "Alphabet",
+    "Microsoft",
+    "Amazon",
+    "Apple",
+    "Meta",
+    "Tesla",
+    "Strategy",
+    "SanDisk",
+    "SpaceX"
+  ],
+  "seedPricesUsd": [
+    180,
+    290,
+    500,
+    230,
+    270,
+    620,
+    400,
+    250,
+    200,
+    400
+  ]
+}

@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piggy — a coin slot that buys stock</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,400..800,60,0&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --paper: #f3ecdf;
+    --paper-2: #eae0cd;
+    --card: #fbf7ef;
+    --ink: #1d1a16;
+    --muted: #6d6558;
+    --line: #d8cdb8;
+    --pig: #f4abba;
+    --pig-dark: #e78fa3;
+    --pig-deep: #c56c84;
+    --brass: #dba63c;
+    --brass-dark: #a7741a;
+    --green: #2c7a4d;
+    --warn: #b4571c;
+    --accent: #76b900;
+    --display: "Fraunces", "Iowan Old Style", Georgia, serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 18% -10%, #fbf6ea 0%, transparent 60%),
+      var(--paper);
+    color: var(--ink);
+    font-family: var(--display);
+    font-variation-settings: "SOFT" 60, "WONK" 0;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 22px 28px 40px; }
+
+  /* ---------- header */
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: baseline; gap: 12px; }
+  .brand b { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand span { color: var(--muted); font-size: 16px; font-style: italic; }
+  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    border: 1px solid var(--line); background: var(--card);
+    padding: 6px 11px; border-radius: 999px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #b9ad97; }
+  .dot.on { background: var(--green); box-shadow: 0 0 0 0 rgba(44,122,77,.5); animation: ping 2.2s infinite; }
+  @keyframes ping { 70% { box-shadow: 0 0 0 7px rgba(44,122,77,0); } 100% { box-shadow: 0 0 0 0 rgba(44,122,77,0); } }
+
+  /* ---------- hero */
+  .hero { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 36px; align-items: center; margin-top: 64px; }
+  .stage { position: relative; }
+  .stage svg { width: 100%; height: auto; display: block; overflow: visible; }
+  #pig { transform-origin: 260px 360px; transform-box: view-box; }
+  .gain {
+    position: absolute; left: 47%; top: 16%; transform: translate(-50%, 0);
+    font-family: var(--mono); font-weight: 700; font-size: 17px; color: var(--green);
+    background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px;
+    pointer-events: none; opacity: 0; white-space: nowrap; box-shadow: 0 6px 18px rgba(60,40,10,.12);
+  }
+  .controls { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+  button {
+    font: inherit; font-size: 15px; font-weight: 600; color: var(--ink); cursor: pointer;
+    background: var(--card); border: 1px solid var(--ink); border-radius: 999px; padding: 9px 18px;
+    box-shadow: 0 3px 0 var(--ink); transition: transform .08s, box-shadow .08s;
+  }
+  button:hover { background: #fff; }
+  button:active { transform: translateY(3px); box-shadow: 0 0 0 var(--ink); }
+  button.quiet { border-color: var(--line); box-shadow: none; color: var(--muted); font-weight: 500; font-size: 14px; }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .hint { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+  .eyebrow { font-family: var(--mono); font-size: 12.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .eyebrow i { font-style: normal; color: var(--ink); border-bottom: 3px solid var(--accent); padding-bottom: 1px; }
+  .count { display: flex; align-items: flex-end; gap: 16px; margin: 6px 0 0; line-height: .86; }
+  .count .num { font-size: clamp(96px, 13vw, 176px); font-weight: 800; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; display: inline-block; }
+  .count .num.pop { animation: pop .45s cubic-bezier(.2,1.6,.4,1); }
+  @keyframes pop { 0% { transform: translateY(18px) scale(.94); opacity: .3; } 100% { transform: none; opacity: 1; } }
+  .count .unit { font-size: 30px; font-style: italic; color: var(--muted); padding-bottom: 14px; }
+
+  .cards { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; margin-top: 26px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; min-width: 0; }
+  .card h3 { margin: 0 0 8px; font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .big { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .big small { font-size: 17px; font-weight: 600; color: var(--muted); margin-left: 5px; }
+  .sub { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .sub b { color: var(--green); font-weight: 700; }
+  .bar { height: 10px; border-radius: 999px; background: var(--paper-2); overflow: hidden; margin-top: 12px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--brass); border-radius: 999px; transition: width .6s cubic-bezier(.2,.8,.2,1); }
+
+  /* ---------- pipeline */
+  .pipe { margin-top: 34px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; position: relative; }
+  .step { position: relative; padding: 0 16px 0 0; min-width: 0; }
+  .step::before { content: ""; position: absolute; left: 17px; right: -1px; top: 17px; height: 2px; background: var(--line); }
+  .step:last-child::before { display: none; }
+  .step::after { content: ""; position: absolute; left: 17px; top: 17px; height: 2px; width: 0; background: var(--ink); transition: width .35s linear; }
+  .step.done::after { width: calc(100% - 17px); }
+  .step:last-child::after { display: none; }
+  .node {
+    position: relative; z-index: 1; width: 36px; height: 36px; border-radius: 50%;
+    display: grid; place-items: center; font-family: var(--mono); font-weight: 700; font-size: 14px;
+    background: var(--paper); border: 2px solid var(--line); color: var(--muted);
+    transition: background .2s, border-color .2s, color .2s, transform .2s;
+  }
+  .step.on .node { background: var(--ink); border-color: var(--ink); color: var(--paper); transform: scale(1.1); }
+  .step.done .node { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .step.fail .node { background: var(--warn); border-color: var(--warn); color: #fff; }
+  .step h4 { margin: 12px 0 3px; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; color: var(--muted); transition: color .2s; }
+  .step.on h4, .step.done h4, .step.fail h4 { color: var(--ink); }
+  .step p { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 1.45; color: var(--muted); min-height: 2.9em; overflow-wrap: anywhere; }
+  .step.fail p { color: var(--warn); }
+  .step p b { color: var(--ink); font-weight: 700; }
+
+  /* ---------- friends */
+  .friends { margin-top: 38px; }
+  .fhead { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .fhead h2 { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+  .fhead p { margin: 0; color: var(--muted); font-style: italic; font-size: 17px; }
+  .fhead .as { margin-left: auto; font-family: var(--mono); font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
+  select, input[type=text] {
+    font-family: var(--mono); font-size: 13px; color: var(--ink); background: #fffdf8;
+    border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0;
+  }
+  select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .fcard { display: flex; flex-direction: column; gap: 12px; }
+  .fcard h3 { margin: 0; }
+  .fcard .lead { font-size: 19px; font-weight: 600; line-height: 1.35; }
+  .fcard .lead select { font-size: 15px; font-weight: 700; padding: 5px 8px; margin: 0 2px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    font-family: var(--mono); font-size: 14px; font-weight: 700; box-shadow: none; padding: 8px 15px;
+    border: 1px solid var(--line); background: #fffdf8; color: var(--ink);
+  }
+  .chip[aria-pressed=true] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+  .chip:active { transform: none; }
+  .fcard .foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: auto; }
+  .fcard .msg { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .fcard .msg.bad { color: var(--warn); }
+  button:disabled { opacity: .55; cursor: default; }
+  .pledges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .pledge { font-size: 15px; background: #fff3c9; border: 1px solid #e5cf86; border-radius: 999px; padding: 7px 14px; }
+  .pledge b { font-weight: 700; }
+  .pledge .x { all: unset; cursor: pointer; margin-left: 8px; font-family: var(--mono); font-size: 12px; color: var(--warn); text-decoration: underline; }
+  .pledge .x:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
+  .owner { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+  .owner label { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .owner .foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+  .owner .msg { font-family: var(--mono); font-size: 12px; color: var(--muted); min-height: 1.4em; }
+  .owner .msg.bad { color: var(--warn); }
+  a.tx { color: var(--muted); }
+  a.tx:hover { color: var(--ink); }
+  .matchline { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-top: 8px; min-height: 1.3em; }
+  .matchline b { color: var(--ink); }
+
+  /* ---------- receipt */
+  .lower { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 28px; margin-top: 30px; align-items: start; }
+  .receipt {
+    background: #fffdf8; border: 1px solid var(--line); border-top: 0; padding: 18px 20px 14px; position: relative;
+    font-family: var(--mono); font-size: 13px; box-shadow: 0 14px 30px -18px rgba(60,40,10,.35);
+  }
+  .receipt::before {
+    content: ""; position: absolute; left: -1px; right: -1px; top: -9px; height: 10px;
+    background: linear-gradient(-45deg, #fffdf8 6px, transparent 0) 0 0 / 12px 10px repeat-x,
+                linear-gradient(45deg, #fffdf8 6px, transparent 0) 0 0 / 12px 10px repeat-x;
+  }
+  .receipt header { display: flex; justify-content: space-between; border-bottom: 1px dashed var(--line); padding-bottom: 10px; margin-bottom: 4px; color: var(--muted); font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; }
+  .rows { max-height: 268px; overflow: auto; }
+  .row { display: grid; grid-template-columns: 74px 64px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 8px 0; border-bottom: 1px dashed var(--paper-2); }
+  .row.new { animation: print .5s ease-out; }
+  @keyframes print { 0% { opacity: 0; transform: translateY(-10px); background: #fff3c9; } 100% { opacity: 1; transform: none; background: transparent; } }
+  .row .n { font-weight: 700; }
+  .row .usd { color: var(--muted); }
+  .row .got { font-weight: 700; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .tx { color: var(--muted); font-size: 11.5px; }
+  .row .more { grid-column: 2 / -1; color: var(--muted); font-size: 12px; margin-top: -4px; overflow-wrap: anywhere; }
+  .row.gift .n { color: var(--pig-deep); }
+  .empty { color: var(--muted); padding: 18px 0 8px; }
+  .side h3 { margin: 0 0 8px; font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .side p { margin: 0 0 14px; font-size: 16px; line-height: 1.45; }
+  .side .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.6; }
+  .notice { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+  .banner { display: none; margin-top: 16px; background: #fff3c9; border: 1px solid #e5cf86; border-radius: 12px; padding: 11px 15px; font-size: 15px; }
+  .banner.show { display: block; }
+  .banner code { font-family: var(--mono); font-size: 13px; }
+
+  @media (max-width: 900px) {
+    .wrap { padding: 16px 16px 32px; }
+    .hero { grid-template-columns: 1fr; gap: 26px; margin-top: 28px; }
+    .cards { grid-template-columns: 1fr; }
+    .pipe { grid-template-columns: 1fr; gap: 14px; }
+    .step { display: grid; grid-template-columns: 36px 1fr; column-gap: 12px; padding: 0; }
+    .step::before, .step::after { display: none; }
+    .step h4 { margin: 5px 0 2px; }
+    .step p { grid-column: 2; min-height: 0; }
+    .lower { grid-template-columns: 1fr; }
+    .fgrid { grid-template-columns: 1fr; }
+    .fhead .as { margin-left: 0; }
+    .row .more { grid-column: 1 / -1; }
+    .row { grid-template-columns: 66px 56px minmax(0, 1fr); }
+    .row .tx { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: .001s !important; transition-duration: .001s !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><b>Piggy</b><span>a coin slot that buys stock</span></div>
+    <div class="pills">
+      <span class="pill"><span class="dot" id="live"></span><span id="chip">connecting…</span></span>
+      <span class="pill" id="chain">—</span>
+    </div>
+  </header>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="hero">
+    <div>
+      <div class="stage">
+        <svg viewBox="0 34 520 348" role="img" aria-label="A pink piggy bank with a coin slot on its back">
+          <defs>
+            <clipPath id="above-slot"><rect x="0" y="-400" width="520" height="499"/></clipPath>
+            <clipPath id="body-clip"><ellipse cx="250" cy="215" rx="165" ry="125"/></clipPath>
+          </defs>
+          <ellipse cx="262" cy="364" rx="178" ry="13" fill="rgba(60,40,10,.13)"/>
+          <g id="pig">
+            <!-- tail -->
+            <path d="M93 196 C62 190 58 160 78 154 C96 150 100 172 84 174" fill="none" stroke="var(--pig-deep)" stroke-width="9" stroke-linecap="round"/>
+            <!-- far legs -->
+            <rect x="158" y="286" width="46" height="74" rx="19" fill="var(--pig-dark)"/>
+            <rect x="322" y="286" width="46" height="74" rx="19" fill="var(--pig-dark)"/>
+            <!-- far ear -->
+            <path d="M312 116 C308 84 324 66 348 68 C352 90 342 110 326 122 Z" fill="var(--pig-deep)"/>
+            <!-- body -->
+            <ellipse cx="250" cy="215" rx="165" ry="125" fill="var(--pig)"/>
+            <g clip-path="url(#body-clip)">
+              <ellipse cx="240" cy="330" rx="200" ry="92" fill="var(--pig-dark)" opacity=".42"/>
+              <path d="M110 170 C128 118 180 96 228 100" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" opacity=".38"/>
+            </g>
+            <!-- near legs -->
+            <rect x="196" y="292" width="48" height="74" rx="20" fill="var(--pig)"/>
+            <rect x="286" y="292" width="48" height="74" rx="20" fill="var(--pig)"/>
+            <path d="M196 352 h48 v-6 a20 20 0 0 1 -48 0 z" fill="var(--pig-deep)" opacity=".0"/>
+            <!-- snout -->
+            <rect x="388" y="186" width="78" height="68" rx="31" fill="var(--pig-dark)"/>
+            <ellipse cx="447" cy="208" rx="5.5" ry="8" fill="var(--pig-deep)"/>
+            <ellipse cx="447" cy="232" rx="5.5" ry="8" fill="var(--pig-deep)"/>
+            <!-- cheek, eye, near ear -->
+            <circle cx="372" cy="226" r="17" fill="#ee8aa2" opacity=".5"/>
+            <circle cx="366" cy="172" r="8.5" fill="var(--ink)"/>
+            <circle cx="369" cy="169" r="2.6" fill="#fff"/>
+            <path d="M336 128 C328 92 344 68 374 68 C382 96 372 124 352 140 Z" fill="var(--pig-dark)"/><path d="M344 122 C340 100 350 84 366 80" fill="none" stroke="var(--pig-deep)" stroke-width="5" stroke-linecap="round" opacity=".55"/>
+            <!-- slot -->
+            <rect x="212" y="92" width="86" height="13" rx="6.5" fill="#5a2835"/>
+            <rect x="218" y="95" width="74" height="4" rx="2" fill="#3c1822"/>
+            <!-- stock tag on the belly -->
+            <g id="tag" transform="translate(236 232)">
+              <rect x="-62" y="-25" width="124" height="50" rx="25" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/>
+              <circle cx="-40" cy="0" r="8" id="tag-dot" fill="var(--accent)"/>
+              <text id="tag-text" x="8" y="7" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="19" fill="var(--ink)">—</text>
+            </g>
+          </g>
+          <g id="coins" clip-path="url(#above-slot)"></g>
+        </svg>
+        <div class="gain" id="gain"></div>
+      </div>
+      <div class="controls">
+        <button id="drop">Drop a test coin</button>
+        <button class="quiet" id="sound" aria-pressed="false">Sound off</button>
+        <span class="hint">or press space</span>
+      </div>
+    </div>
+
+    <div>
+      <div class="eyebrow" id="eyebrow">&nbsp;</div>
+      <div class="count"><span class="num" id="count">0</span><span class="unit" id="unit">coins</span></div>
+      <div class="matchline" id="matchline"></div>
+      <div class="cards">
+        <div class="card">
+          <h3>Bought so far</h3>
+          <div class="big"><span id="holding">0</span><small id="sym"></small></div>
+          <div class="sub">worth <b id="worth">$0.00</b> at <span id="price">—</span> a share</div>
+        </div>
+        <div class="card">
+          <h3>Today's limit</h3>
+          <div class="big"><span id="today">0</span><small id="cap">of 0</small></div>
+          <div class="bar"><i id="capbar"></i></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="pipe" aria-label="What happens to each coin">
+    <div class="step" id="s1"><div class="node">1</div><h4>Coin drops</h4><p id="d1">Waiting for a coin.</p></div>
+    <div class="step" id="s2"><div class="node">2</div><h4>Chip signs</h4><p id="d2">The Baochip signs its running coin total with a key that never leaves it.</p></div>
+    <div class="step" id="s3"><div class="node">3</div><h4>Relay submits</h4><p id="d3">Anyone can carry the signature to the chain. The relay only pays gas.</p></div>
+    <div class="step" id="s4"><div class="node">4</div><h4>Contract buys</h4><p id="d4">The contract checks the signature and buys stock for the owner.</p></div>
+  </section>
+
+  <section class="friends" id="friends" hidden>
+    <div class="fhead">
+      <h2>Friends</h2>
+      <p>Anyone can chip in. Their money, the owner's stock.</p>
+      <label class="as" id="asbox">acting as <select id="who" aria-label="Which test friend"></select> <span>(test wallet)</span></label>
+      <span class="as" id="walletbox" hidden><span id="walletaddr"></span><button type="button" class="quiet" id="connect">Connect wallet</button></span>
+    </div>
+    <div class="fgrid" id="fgrid">
+      <form class="card fcard" id="feedform">
+        <h3>Feed this pig</h3>
+        <div class="chips" id="feedamt" role="group" aria-label="Amount">
+          <button type="button" class="chip" data-usd="1" aria-pressed="false">$1</button>
+          <button type="button" class="chip" data-usd="5" aria-pressed="true">$5</button>
+          <button type="button" class="chip" data-usd="10" aria-pressed="false">$10</button>
+          <button type="button" class="chip" data-usd="25" aria-pressed="false">$25</button>
+        </div>
+        <input type="text" id="note" maxlength="100" placeholder="Add a note (optional)" aria-label="Note">
+        <div class="foot"><button type="submit" id="feedbtn">Feed $5</button><span class="msg" id="feedmsg">Buys stock for the owner right away.</span></div>
+      </form>
+      <form class="card fcard" id="pledgeform">
+        <h3>Match every coin</h3>
+        <div class="lead">Add
+          <select id="per" aria-label="Amount per coin"><option value="0.5">$0.50</option><option value="1" selected>$1</option><option value="2">$2</option><option value="5">$5</option></select>
+          to each of the next
+          <select id="pcoins" aria-label="Number of coins"><option>5</option><option selected>10</option><option>25</option><option>50</option></select>
+          coins.</div>
+        <div class="foot"><button type="submit" id="pledgebtn">Pledge</button><span class="msg" id="pledgemsg"></span></div>
+      </form>
+    </div>
+    <div class="pledges" id="pledges"></div>
+  </section>
+
+  <section class="lower">
+    <div class="receipt" aria-live="polite">
+      <header><span>Purchases</span><span id="rcount">0 so far</span></header>
+      <div class="rows" id="rows"><div class="empty">No coins yet. Drop one in.</div></div>
+    </div>
+    <div class="side">
+      <h3>This piggy bank</h3>
+      <p id="rule">—</p>
+      <div class="mono">chip <span id="dev">—</span><br>owner <span id="owner">—</span></div>
+      <form class="owner" id="ownerform" hidden>
+        <h3>Owner settings</h3>
+        <label>Buys <select id="ostock"></select></label>
+        <label>Per coin ($) <input type="text" id="oper" inputmode="decimal"></label>
+        <label>Coins a day <input type="text" id="omax" inputmode="numeric"></label>
+        <div class="foot"><button type="submit" id="osave">Save</button><button type="button" class="quiet" id="opause">Pause</button></div>
+        <span class="msg" id="omsg"></span>
+      </form>
+    </div>
+  </section>
+
+  <div class="notice" id="notice">Tokenized stocks give price exposure only. They carry no voting or other shareholder rights. Coinbase's tokenized stocks are only available to people in eligible countries outside the United States.</div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const short = (h, a = 6, b = 4) => (h ? h.slice(0, a) + "…" + h.slice(-b) : "—");
+const usd = (n) => "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let state = null;
+let sseUp = false;
+const post = (url, body = {}) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+let receipts = 0;
+let run = 0; // id of the coin currently shown in the pipeline
+
+// ---------- sound: a short coin clink, synthesized
+let audio = null, soundOn = false;
+function clink() {
+  if (!soundOn) return;
+  audio ??= new AudioContext();
+  const t = audio.currentTime;
+  [[2350, 0.22, 0.16], [3520, 0.16, 0.1], [5270, 0.09, 0.05]].forEach(([f, dur, vol]) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur);
+  });
+}
+$("sound").onclick = () => {
+  soundOn = !soundOn;
+  $("sound").textContent = soundOn ? "Sound on" : "Sound off";
+  $("sound").setAttribute("aria-pressed", soundOn);
+  if (soundOn) clink();
+};
+
+// ---------- rendering
+function render(s, bump) {
+  state = s;
+  document.documentElement.style.setProperty("--accent", s.color);
+  $("chip").textContent = s.sim ? "software stand-in " + short(s.device) : s.linkUp ? "Baochip " + short(s.device) : "board unplugged";
+  if (!s.sim) $("live").classList.toggle("on", s.linkUp && sseUp);
+  renderOwner(s);
+  $("chain").textContent = s.chain;
+  const banner = $("banner");
+  if (!s.adopted) {
+    banner.className = "banner show";
+    banner.innerHTML = "This piggy bank has no owner yet. Run <code>npm run setup</code> to adopt it.";
+  } else if (s.paused) {
+    banner.className = "banner show"; banner.textContent = "The owner has paused this piggy bank. Coins are counted but not spent.";
+  } else banner.className = "banner";
+
+  $("eyebrow").innerHTML = s.adopted ? `Every coin buys ${usd(s.usdPerCoin)} of <i>${s.company}</i>` : "&nbsp;";
+  $("tag-text").textContent = s.symbol ?? "—";
+  const n = $("count");
+  if (n.textContent !== String(s.coinsCounted)) {
+    n.textContent = s.coinsCounted;
+    if (bump) { n.classList.remove("pop"); void n.offsetWidth; n.classList.add("pop"); }
+  }
+  $("unit").textContent = s.coinsCounted === 1 ? "coin" : "coins";
+  $("holding").textContent = Number(s.holding).toFixed(6);
+  $("sym").textContent = s.symbol ?? "";
+  $("worth").textContent = usd(Number(s.holding) * s.priceUsd);
+  $("price").textContent = usd(s.priceUsd);
+  $("today").textContent = s.coinsToday;
+  $("cap").textContent = "of " + s.maxCoinsPerDay;
+  $("capbar").style.width = (s.maxCoinsPerDay ? Math.min(100, (s.coinsToday / s.maxCoinsPerDay) * 100) : 0) + "%";
+  $("rule").textContent = s.adopted
+    ? `Buys ${usd(s.usdPerCoin)} of ${s.symbol} per coin, at most ${s.maxCoinsPerDay} coins a day. Stock goes straight to the owner.`
+    : "Not set up yet.";
+  $("dev").textContent = s.device;
+  $("owner").textContent = s.adopted ? s.owner : "—";
+  renderFriends(s);
+  $("notice").textContent =
+    "Tokenized stocks give price exposure only. They carry no voting or other shareholder rights. " +
+    "Coinbase's tokenized stocks are only available to people in eligible countries outside the United States." +
+    (s.local ? " This is a local test chain with test dollars and a stand-in exchange."
+      : s.chain.includes("testnet") ? " This is a test network: the dollars and stocks here are stand-ins with no value." : "");
+}
+
+const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const who = (x) => esc(x.name ?? short(x.sponsor ?? x.from));
+const matchText = (ms) => ms.map((m) => `${usd(m.usd)} from ${who(m)}`).join(", ");
+
+// Friends pay either from a browser wallet, or (local chain only) from stand-in test wallets.
+// Add ?wallet to the address to use a browser wallet on the local chain too.
+const useWallet = (s) => !s.local || location.search.includes("wallet");
+let account = null;
+function renderFriends(s) {
+  $("friends").hidden = !s.adopted;
+  $("asbox").hidden = useWallet(s);
+  $("walletbox").hidden = !useWallet(s);
+  $("walletaddr").textContent = account ? "paying from " + short(account) : "";
+  $("connect").hidden = !!account;
+  const sel = $("who");
+  if (sel.options.length !== s.friends.length) sel.innerHTML = s.friends.map((n) => `<option>${esc(n)}</option>`).join("");
+  $("pledges").innerHTML = s.pledges
+    .map((p) => `<span class="pledge"><b>${who(p)}</b> adds <b>${usd(p.usdPerCoin)}</b> to each of the next <b>${p.coinsLeft}</b> coin${p.coinsLeft === 1 ? "" : "s"}` +
+      (s.ownerMode ? `<button type="button" class="x" data-sponsor="${esc(p.sponsor)}">turn away</button>` : "") + `</span>`)
+    .join("");
+  const extra = s.pledges.reduce((sum, p) => sum + p.usdPerCoin, 0);
+  $("matchline").innerHTML = extra ? `Friends add <b>${usd(extra)}</b> to the next coin.` : "";
+  updatePledgeMsg();
+}
+
+function addReceipt(r, fresh) {
+  const rows = $("rows");
+  if (!receipts) rows.innerHTML = "";
+  receipts++;
+  const row = document.createElement("div");
+  const gift = r.kind === "fed";
+  row.className = "row" + (gift ? " gift" : "") + (fresh ? " new" : "");
+  const from = r.settledTotal - r.coins + 1;
+  const label = gift ? "gift" : r.coins === 1 ? `#${r.settledTotal}` : `#${from}–${r.settledTotal}`;
+  const more = gift
+    ? `from ${who(r)}${r.note ? ` · “${esc(r.note)}”` : ""}`
+    : r.matches?.length ? `includes ${matchText(r.matches)}` : "";
+  row.innerHTML = `<span class="n">${label}</span><span class="usd">${usd(r.usd)}</span>` +
+    `<span class="got">+${Number(r.stock).toFixed(8)} ${state?.symbol ?? ""}</span>` +
+    (state?.explorer
+      ? `<a class="tx" href="${state.explorer}/tx/${r.hash}" target="_blank" rel="noopener">${short(r.hash, 8, 4)}</a>`
+      : `<span class="tx" title="${r.hash}">${short(r.hash, 8, 4)}</span>`) +
+    (more ? `<span class="more">${more}</span>` : "");
+  rows.prepend(row);
+  $("rcount").textContent = receipts + " so far";
+}
+
+// ---------- coin animation
+const NS = "http://www.w3.org/2000/svg";
+function dropCoin(gift) {
+  const g = document.createElementNS(NS, "g");
+  const [rim, face, mark] = gift ? ["#a94f68", "#f7c3cf", "♥"] : ["var(--brass-dark)", "var(--brass)", "1"];
+  g.innerHTML = `<g><circle r="27" fill="${rim}"/><circle r="24" cy="-2" fill="${face}"/>` +
+    `<circle r="17" cy="-2" fill="none" stroke="${rim}" stroke-width="2.5" opacity=".7"/>` +
+    `<text y="6" text-anchor="middle" font-family="Fraunces, serif" font-weight="800" font-size="22" fill="${rim}">${mark}</text></g>`;
+  $("coins").appendChild(g);
+  const x = 255;
+  if (reduced) { g.remove(); clink(); return; }
+  g.animate(
+    [{ transform: `translate(${x}px,-110px)` }, { transform: `translate(${x}px,128px)` }],
+    { duration: 520, easing: "cubic-bezier(.55,0,.9,.6)", fill: "forwards" },
+  ).onfinish = () => g.remove();
+  g.firstChild.animate(
+    [{ transform: "scaleX(1)" }, { transform: "scaleX(.15)" }, { transform: "scaleX(1)" }, { transform: "scaleX(.15)" }, { transform: "scaleX(.9)" }],
+    { duration: 520, easing: "linear" },
+  );
+  setTimeout(() => {
+    clink();
+    $("pig").animate(
+      [{ transform: "scale(1,1)" }, { transform: "scale(1.04,.95)" }, { transform: "scale(.985,1.025)" }, { transform: "scale(1,1)" }],
+      { duration: 420, easing: "cubic-bezier(.3,1.4,.5,1)" },
+    );
+  }, 440);
+}
+
+function floatGain(text) {
+  const el = $("gain");
+  el.textContent = text;
+  if (reduced) return;
+  el.animate(
+    [{ opacity: 0, transform: "translate(-50%, 14px)" }, { opacity: 1, transform: "translate(-50%, -18px)", offset: 0.2 },
+     { opacity: 1, transform: "translate(-50%, -52px)", offset: 0.75 }, { opacity: 0, transform: "translate(-50%, -78px)" }],
+    { duration: 1900, easing: "ease-out" },
+  );
+}
+
+// ---------- pipeline: staged so a viewer can follow, even though the chain answers in ~100 ms
+const steps = ["s1", "s2", "s3", "s4"].map($);
+const idle = {
+  d1: "Waiting for a coin.",
+  d2: "The Baochip signs its running coin total with a key that never leaves it.",
+  d3: "Anyone can carry the signature to the chain. The relay only pays gas.",
+  d4: "The contract checks the signature and buys stock for the owner.",
+};
+let pending = null; // settlement that arrived before the animation reached step 4
+function setStep(i, cls) { steps[i].className = "step " + cls; }
+function startRun(total, sig) {
+  const me = ++run;
+  pending = null;
+  steps.forEach((s) => (s.className = "step"));
+  Object.entries(idle).forEach(([k, v]) => ($(k).textContent = v));
+  setStep(0, "on");
+  $("d1").innerHTML = `Coin <b>#${total}</b> is in the slot.`;
+  const at = (ms, f) => setTimeout(() => me === run && f(), reduced ? 0 : ms);
+  at(480, () => {
+    setStep(0, "done"); setStep(1, "on");
+    $("d2").innerHTML = `Signed "<b>${total} coins</b>"<br>${short(sig, 12, 8)}`;
+  });
+  at(900, () => { setStep(1, "done"); setStep(2, "on"); $("d3").textContent = "Sent to the PiggyBank contract."; });
+  at(1250, () => { steps[2].dataset.ready = "1"; if (pending) finishRun(pending); });
+  steps[2].dataset.ready = "";
+}
+function finishRun(ev) {
+  if (!steps[2].dataset.ready && !reduced) { pending = ev; return; }
+  pending = null;
+  render({ ...ev.state, coinsCounted: Math.max(ev.state.coinsCounted, state?.coinsCounted ?? 0) }, false);
+  setStep(0, "done"); setStep(1, "done"); setStep(2, "done");
+  if (ev.type === "settled") {
+    setStep(3, "done");
+    $("d4").innerHTML = `Bought <b>${Number(ev.stock).toFixed(8)} ${state.symbol}</b> for ${usd(ev.usd)}` +
+      (ev.matches?.length ? `<br>includes ${matchText(ev.matches)}` : ev.ms != null ? `<br>${ev.ms} ms after the chip signed` : "");
+    floatGain(`+${Number(ev.stock).toFixed(6)} ${state.symbol}`);
+    addReceipt(ev, true);
+  } else {
+    setStep(3, "fail");
+    $("d4").textContent = "Not bought: " + ev.why + ".";
+  }
+}
+
+// ---------- data
+async function load() {
+  const r = await fetch("/api/state").then((x) => x.json());
+  if (r.error) { $("banner").className = "banner show"; $("banner").textContent = r.error; return; }
+  render(r.state, false);
+  r.history.forEach((h) => addReceipt(h, false));
+}
+function listen() {
+  const es = new EventSource("/api/events");
+  es.onopen = () => { sseUp = true; $("live").classList.toggle("on", !state || state.sim || state.linkUp); };
+  es.onerror = () => { sseUp = false; $("live").classList.remove("on"); };
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "link") {
+      if (state) render({ ...state, linkUp: ev.up }, false);
+    } else if (ev.type === "coin") {
+      if (state) render({ ...state, coinsCounted: ev.total }, true);
+      dropCoin();
+      startRun(ev.total, ev.sig);
+    } else if (ev.type === "fed") {
+      render({ ...ev.state, coinsCounted: Math.max(ev.state.coinsCounted, state?.coinsCounted ?? 0) }, false);
+      dropCoin(true);
+      setTimeout(() => floatGain(`${ev.name ?? short(ev.from)} fed me ${usd(ev.usd)}`), reduced ? 0 : 480);
+      addReceipt(ev, true);
+    } else if (ev.type === "pledged") {
+      render({ ...ev.state, coinsCounted: Math.max(ev.state.coinsCounted, state?.coinsCounted ?? 0) }, false);
+    } else if (ev.type === "settled" || ev.type === "skip") {
+      finishRun(ev);
+    }
+  };
+}
+// ---------- friends: feed and pledge (local chain uses stand-in test wallets)
+let feedUsd = 5;
+document.querySelectorAll("#feedamt .chip").forEach((b) => (b.onclick = () => {
+  feedUsd = Number(b.dataset.usd);
+  document.querySelectorAll("#feedamt .chip").forEach((x) => x.setAttribute("aria-pressed", x === b));
+  $("feedbtn").textContent = "Feed " + usd(feedUsd).replace(".00", "");
+}));
+function updatePledgeMsg() {
+  const el = $("pledgemsg");
+  if (el.classList.contains("bad") || el.dataset.busy) return;
+  el.textContent = `Up to ${usd($("per").value * $("pcoins").value)} in total, paid only when a real coin drops.`;
+}
+$("per").onchange = $("pcoins").onchange = () => { $("pledgemsg").classList.remove("bad"); updatePledgeMsg(); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function connect() {
+  if (!window.ethereum) throw new Error("no wallet found in this browser");
+  [account] = await window.ethereum.request({ method: "eth_requestAccounts" });
+  if (state) renderFriends(state);
+}
+$("connect").onclick = () => connect().catch((e) => ($("walletaddr").textContent = e.message));
+// Sends each prepared transaction through the visitor's wallet and waits for it to land.
+async function runInWallet(plan, msg) {
+  const eth = window.ethereum;
+  try {
+    await eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: plan.chain.chainId }] });
+  } catch (e) {
+    if (e.code === 4001) throw e;
+    await eth.request({ method: "wallet_addEthereumChain", params: [plan.chain] });
+  }
+  for (const [i, step] of plan.steps.entries()) {
+    const n = plan.steps.length > 1 ? ` (step ${i + 1} of ${plan.steps.length})` : "";
+    msg.textContent = `${step.label}${n}: confirm in your wallet.`;
+    const hash = await eth.request({ method: "eth_sendTransaction", params: [{ from: account, to: step.to, data: step.data }] });
+    msg.textContent = `${step.label}${n}: waiting for the chain…`;
+    let receipt = null;
+    for (let tries = 0; !receipt; tries++) {
+      if (tries > 90) throw new Error("the chain took too long to confirm");
+      await sleep(tries ? 1000 : 300);
+      receipt = await eth.request({ method: "eth_getTransactionReceipt", params: [hash] });
+    }
+    if (receipt.status !== "0x1") throw new Error(`"${step.label}" failed on chain`);
+  }
+}
+async function submit(kind, body, btn, msg, working, done) {
+  btn.disabled = true; msg.classList.remove("bad"); msg.dataset.busy = "1"; msg.textContent = working;
+  try {
+    const wallet = useWallet(state);
+    if (wallet && !account) await connect();
+    const r = await post(wallet ? "/api/tx/" + kind : "/api/local/" + kind, wallet ? { ...body, from: account } : { ...body, who: $("who").value });
+    if (!r.ok) throw new Error((await r.json()).error || "something went wrong");
+    if (wallet) await runInWallet(await r.json(), msg);
+    msg.textContent = done;
+    return true;
+  } catch (e) {
+    msg.classList.add("bad");
+    msg.textContent = e.code === 4001 ? "You cancelled it in your wallet. Nothing was sent." : "Didn't go through: " + e.message;
+    return false;
+  } finally {
+    btn.disabled = false; delete msg.dataset.busy;
+  }
+}
+$("feedform").onsubmit = (e) => {
+  e.preventDefault();
+  submit("feed", { usd: feedUsd, note: $("note").value }, $("feedbtn"), $("feedmsg"), "Sending…", "Fed. Thank you!")
+    .then((ok) => ok && ($("note").value = ""));
+};
+$("pledgeform").onsubmit = (e) => {
+  e.preventDefault();
+  submit("pledge", { usdPerCoin: Number($("per").value), coins: Number($("pcoins").value) },
+    $("pledgebtn"), $("pledgemsg"), "Pledging…", "Pledged. It kicks in on the next coin.");
+};
+
+// ---------- owner controls (only offered when this computer holds the owner's key)
+let ownerLoaded = false;
+function renderOwner(s) {
+  $("ownerform").hidden = !s.ownerMode;
+  if (!s.ownerMode) return;
+  $("opause").textContent = s.paused ? "Resume" : "Pause";
+  if (ownerLoaded) return; // don't overwrite what the owner is typing
+  ownerLoaded = true;
+  $("ostock").innerHTML = s.stocks.map((x) => `<option value="${esc(x.ticker)}">${esc(x.name)}</option>`).join("");
+  $("ostock").value = s.ticker;
+  $("oper").value = s.usdPerCoin;
+  $("omax").value = s.maxCoinsPerDay;
+}
+async function ownerAct(url, body, working, done) {
+  const msg = $("omsg");
+  msg.classList.remove("bad"); msg.textContent = working;
+  $("osave").disabled = $("opause").disabled = true;
+  try {
+    const r = await post(url, body);
+    if (!r.ok) throw new Error((await r.json()).error || "something went wrong");
+    msg.textContent = done;
+  } catch (e) {
+    msg.classList.add("bad"); msg.textContent = "Not saved: " + e.message;
+  } finally {
+    $("osave").disabled = $("opause").disabled = false;
+  }
+}
+$("ownerform").onsubmit = (e) => {
+  e.preventDefault();
+  ownerAct("/api/owner/configure", { ticker: $("ostock").value, usdPerCoin: Number($("oper").value), maxCoinsPerDay: Number($("omax").value) }, "Saving…", "Saved.");
+};
+$("opause").onclick = () => ownerAct("/api/owner/pause", { paused: !state.paused }, state.paused ? "Resuming…" : "Pausing…", state.paused ? "Resumed." : "Paused.");
+$("pledges").onclick = (e) => {
+  const sponsor = e.target.dataset?.sponsor;
+  if (sponsor) ownerAct("/api/owner/remove-pledge", { sponsor }, "Turning the pledge away…", "Pledge removed.");
+};
+
+const drop = () => post("/api/drop");
+$("drop").onclick = drop;
+addEventListener("keydown", (e) => {
+  if (e.code === "Space" && !e.repeat && !["BUTTON", "INPUT", "SELECT"].includes(document.activeElement?.tagName)) { e.preventDefault(); drop(); }
+});
+load().then(listen);
+</script>
+</body>
+</html>

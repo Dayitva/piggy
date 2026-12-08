@@ -1,0 +1,34 @@
+[package]
+name = "piggybank"
+version = "0.1.0"
+edition = "2021"
+description = "Coin-slot piggy bank: counts coins and signs the running total with a secp256k1 key"
+
+# Built inside the xous-core tree (see ../build.sh), so paths are relative to xous-core/apps-dabao/piggybank.
+[dependencies]
+utralib = { version = "0.1.27", default-features = false }
+xous-names = { package = "xous-api-names", version = "0.9.73" }
+ticktimer = { package = "xous-api-ticktimer", version = "0.9.72" }
+xous = "0.9.71"
+log-server = { package = "xous-api-log", version = "0.1.71" }
+log = "0.4.14"
+bao1x-hal = { path = "../../libs/bao1x-hal", features = ["std"] }
+bao1x-api = { path = "../../libs/bao1x-api" }
+bao1x-hal-service = { path = "../../services/bao1x-hal-service", optional = true }
+usb-bao1x = { path = "../../services/usb-bao1x" }
+susres = { package = "xous-api-susres", path = "../../api/xous-api-susres" }
+keystore = { path = "../../services/keystore", features = ["board-dabao"] }
+
+k256 = { version = "0.13.4", default-features = false, features = ["ecdsa", "alloc"] }
+sha3 = { version = "0.10.8", default-features = false }
+arbitrary-int = "1.2"
+hex = { version = "0.4.3", default-features = false, features = ["alloc"] }
+
+[features]
+bao1x = ["utralib/bao1x", "usb-bao1x/bao1x"]
+board-dabao = [
+    "bao1x-hal-service/board-dabao",
+    "bao1x-hal/board-dabao",
+    "usb-bao1x/board-dabao",
+]
+default = []

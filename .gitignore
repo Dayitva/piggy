@@ -1,0 +1,11 @@
+node_modules/
+out/
+cache/
+broadcast/
+.env
+.piggy/
+*.log
+.DS_Store
+*.tsbuildinfo
+firmware/xous-core
+firmware/out/

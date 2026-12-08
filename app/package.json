@@ -1,0 +1,33 @@
+{
+  "name": "piggy-bank",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "chain": "anvil --port 8550 --chain-id 31337",
+    "export-stocks": "tsx scripts/export-stocks.ts",
+    "deploy:local": "tsx scripts/deploy-local.ts",
+    "ports": "tsx src/cli.ts ports",
+    "setup": "tsx src/cli.ts setup",
+    "relay": "tsx src/cli.ts relay",
+    "status": "tsx src/cli.ts status",
+    "live": "tsx src/server.ts",
+    "deploy:sepolia": "PIGGY_NET=sepolia tsx scripts/deploy-local.ts",
+    "setup:sepolia": "PIGGY_NET=sepolia tsx src/cli.ts setup",
+    "live:sepolia": "PIGGY_NET=sepolia tsx src/server.ts",
+    "status:sepolia": "PIGGY_NET=sepolia tsx src/cli.ts status",
+    "balance:sepolia": "PIGGY_NET=sepolia tsx scripts/balance.ts",
+    "e2e": "tsx scripts/e2e.ts",
+    "test:ui": "node scripts/ui-test.mjs"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0",
+    "viem": "^2.58.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
+}
