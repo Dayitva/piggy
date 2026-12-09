@@ -41,6 +41,9 @@ Signing is done in software; the chip's public-key accelerator is not used.
 - The firmware runs on a real Dabao board: key generation, signing, the BIO coin latch and its
   self-test, persistence across restarts, autostart.
 - The whole path has run with the real board on a local chain and on Base Sepolia.
+- It has run with no computer in the loop: coin, Dabao, ESP32 over Wi-Fi, hosted relay, Base
+  Sepolia. That coin came from the `piggy drop` command, and the boards were still powered
+  from a laptop.
 - Not yet done with a physical coin: coins so far come from the `piggy drop` command and the
   self-test pulse. The tone output has not been listened to.
 - Paying from a browser wallet is checked with a simulated wallet, not a real one.
@@ -93,6 +96,7 @@ For Base Sepolia, copy `app/.env.example` to `app/.env`, fill it in, and use the
 | `contracts` | `PiggyBank.sol`, its tests, the mainnet swap adapter, test stand-ins |
 | `app` | Relay, live page, software stand-in for the chip, tests |
 | `esp32` | Firmware for the ESP32 radio board that listens to the Dabao |
+| `relay` | The hosted function the ESP32 posts signed coins to |
 
 ## Notes
 
