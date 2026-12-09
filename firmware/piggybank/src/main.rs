@@ -5,7 +5,8 @@
 //! total and prints it on the USB serial port, where a host relays it to the PiggyBank contract.
 //!
 //! What runs where on the chip:
-//!   - BIO core A latches the coin pulse in hardware; BIO core B makes the tone (see pigbio.rs)
+//!   - BIO core A latches the coin pulse in hardware; BIO core B is a serial transmitter that
+//!     repeats every line for a radio board (see pigbio.rs)
 //!   - the key, contract domain and coin count live in on-chip RRAM data slots
 //!   - the key is generated from the on-chip TRNG
 //!   - optionally the coin count lives in the chip's one-way counters (`piggy counter`)
@@ -13,12 +14,12 @@
 //! Serial protocol (one line each way, see app/src/protocol.ts):
 //!   piggy id                 -> PIGGY id addr=0x.. total=N domain=0x..
 //!   piggy hw                 -> PIGGY hw sense=bio|gpio tone=.. count=.. edges=N
-//!   piggy selftest           -> PIGGY selftest ok|failed (fires a ~93 us pulse at the coin latch)
+//!   piggy selftest           -> PIGGY selftest ok|failed (fires a ~87 us pulse at the coin latch)
 //!   piggy domain <64 hex>    -> PIGGY domain ok
 //!   piggy adopt <40 hex>     -> PIGGY adopt owner=0x.. total=N sig=0x..
 //!   piggy coins              -> PIGGY coins total=N sig=0x..
 //!   piggy drop               -> counts one coin, as if the sensor fired
-//!   piggy oink [n]           -> n beeps on the output pin
+//!   piggy oink [n]           -> PIGGY oink n (the radio board beeps n times when it hears this)
 //!   piggy light green|red    -> lights that LED for 1.5 s (the relay sends this after each
 //!                               purchase: green = bought, red = not bought). If no answer
 //!                               comes within 8 s of a coin, red blinks twice by itself:
@@ -28,14 +29,14 @@
 //!                               bank as soon as it gets power (hold PROG while plugging in
 //!                               to reach the bootloader instead). No argument: just report.
 //!   piggy reboot             -> restarts the board
-//!   piggy out <PA..PF> <n>   -> sets the output pin (restart to apply)
+//!   piggy out <PA..PF> <n>   -> sets the link pin (restart to apply). Default PB2.
 //!   piggy pin <PA..PF> <n>   -> sets the coin pin (restart to apply)
 //!   (coin sensor fires)      -> PIGGY coins total=N sig=0x..
 mod pigbio;
 mod piggy;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bao1x_api::*;
 use usb_bao1x::UsbHid;
@@ -56,7 +57,10 @@ const ANSWER_WAIT_MS: u32 = 8000;
 /// Is the deadline `until` still ahead of `now`? (32-bit millisecond clock, wrap-safe.)
 fn before(now: u32, until: u32) -> bool { (until.wrapping_sub(now) as i32) > 0 }
 
-/// Send one protocol line to the host over USB serial. (println! only reaches the physical
+/// The BIO link transmitter, once it is up. Everything said over USB is repeated on it.
+static LINK: OnceLock<Arc<Mutex<pigbio::PigBio>>> = OnceLock::new();
+
+/// Send one protocol line to the host over USB serial, and out of the link pin. (println! only reaches the physical
 /// UART unless the debug console is hooked, which would also swallow our input.)
 fn emit(usb: &UsbHid, line: &str) {
     let mut data = Vec::with_capacity(line.len() + 2);
@@ -71,6 +75,9 @@ fn emit(usb: &UsbHid, line: &str) {
         if sent >= data.len() {
             break;
         }
+    }
+    if let Some(link) = LINK.get() {
+        link.lock().unwrap().link_send(line);
     }
     log::info!("{}", line);
 }
@@ -98,6 +105,9 @@ fn main() {
             None
         }
     };
+    if let Some(b) = &bio {
+        LINK.set(b.clone()).ok();
+    }
     // Set while `piggy selftest` is waiting for its own pulse, so that pulse is never a coin.
     let self_testing = Arc::new(AtomicBool::new(false));
     let self_test_caught = Arc::new(AtomicBool::new(false));
@@ -149,7 +159,6 @@ fn main() {
                             let line = bank.lock().unwrap().coin();
                             emit(&usb, &line);
                             unanswered_since.store((tt.elapsed_ms() as u32) | 1, Ordering::SeqCst);
-                            bio.lock().unwrap().tone(60);
                         }
                         tt.sleep_ms(SETTLE_MS).ok();
                         bio.lock().unwrap().rearm();
@@ -254,20 +263,16 @@ fn main() {
         });
     }
 
-    // n beeps on the output pin
+    // n pulses on the output pin. Only used without the BIO: with it, that pin is the serial
+    // link, and sound is the radio board's job (it hears "PIGGY oink" and every coin line).
     let beep = |times: u32, on_ms: u32| {
+        if bio.is_some() {
+            return;
+        }
         for i in 0..times {
-            match &bio {
-                Some(b) => {
-                    b.lock().unwrap().tone(on_ms);
-                    tt.sleep_ms(on_ms as usize).ok();
-                }
-                None => {
-                    iox.set_gpio_pin_value(out_port, out_pin, IoxValue::High);
-                    tt.sleep_ms(on_ms as usize).ok();
-                    iox.set_gpio_pin_value(out_port, out_pin, IoxValue::Low);
-                }
-            }
+            iox.set_gpio_pin_value(out_port, out_pin, IoxValue::High);
+            tt.sleep_ms(on_ms as usize).ok();
+            iox.set_gpio_pin_value(out_port, out_pin, IoxValue::Low);
             if i + 1 < times {
                 tt.sleep_ms(110).ok();
             }
@@ -297,9 +302,9 @@ fn main() {
             let reply = match &bio {
                 Some(b) => {
                     let b = b.lock().unwrap();
-                    format!("PIGGY hw sense=bio tone=bio@{}Hz key=trng+rram count={} edges={}", b.tone_hz(), count, b.edges)
+                    format!("PIGGY hw sense=bio link=bio-uart@{}baud key=trng+rram count={} edges={}", b.baud(), count, b.edges)
                 }
-                None => format!("PIGGY hw sense=gpio tone=gpio key=trng+rram count={} edges=0", count),
+                None => format!("PIGGY hw sense=gpio link=none key=trng+rram count={} edges=0", count),
             };
             emit(&usb, &reply);
             continue;
@@ -364,7 +369,7 @@ fn main() {
         }
         if line == "piggy oink" || line.starts_with("piggy oink ") {
             let n = line[10..].trim().parse::<u32>().unwrap_or(2).clamp(1, 6);
-            emit(&usb, "PIGGY oink ok");
+            emit(&usb, &format!("PIGGY oink {}", n));
             beep(n, 110);
             continue;
         }

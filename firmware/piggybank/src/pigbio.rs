@@ -5,12 +5,13 @@
 //! the main CPU and waits to be re-armed. The edge is caught in hardware, so a contact lasting
 //! microseconds is never missed, which polling a pin from the operating system cannot promise.
 //!
-//! Core B, "voice": turns the output pin into a square wave at an exact frequency (a real tone
-//! for a passive piezo; also fine for an LED or an active buzzer). It can also pull the coin
-//! pin low for one tick, which gives a built-in self-test of the coin latch with nothing wired.
+//! Core B, "link": a serial transmitter (115200 baud, 8N1) on the link pin. Everything the pig
+//! says is repeated here for a radio board such as an ESP32, which only ever sees signatures.
+//! It can also pull the coin pin low for ten bit-times, which gives a built-in self-test of
+//! the coin latch with nothing wired.
 //!
-//!   FIFO1  main CPU -> voice      first two words: output-pin mask, coin-pin mask.
-//!                                 then commands: N > 0 = play N cycles; top bit set = self-test pulse
+//!   FIFO1  main CPU -> link       first two words: link-pin mask, coin-pin mask.
+//!                                 then one word per byte to send; top bit set = self-test pulse
 //!   FIFO2  coin latch -> main CPU one word per edge: the core's clock counter
 //!   FIFO3  main CPU -> coin latch any word re-arms the latch
 use bao1x_api::bio::*;
@@ -20,10 +21,8 @@ use bao1x_api::{IoSetup, IoxDir, IoxEnable, IoxFunction, IoxPort};
 use bao1x_hal::bio::{Bio, CoreCsr};
 use utralib::utra::bio_bdma;
 
-/// Tone pitch. The slowest tick a BIO core can be given is about 10.7 kHz (a 16-bit divider
-/// from the 700 MHz core clock), so the voice core runs at four ticks per tone cycle.
-pub const TONE_HZ: u32 = 2_700;
-const TICKS_PER_CYCLE: u32 = 4;
+/// Link speed. The link core's tick is one bit-time.
+pub const LINK_BAUD: u32 = 115_200;
 const SELF_TEST: u32 = 0x8000_0000;
 
 pub struct PigBio {
@@ -96,9 +95,9 @@ impl PigBio {
                 CoreConfig { clock_mode: ClockMode::ExternalPin(BioPin::new(coin_bit.value())) },
             )
             .map_err(|e| format!("{:?}", e))?;
-        // Voice: four ticks per tone cycle.
+        // Link: one tick per bit.
         let tick = bio_ss
-            .init_core(voice_core, voice_code(), CoreConfig { clock_mode: ClockMode::TargetFreqInt(TONE_HZ * TICKS_PER_CYCLE) })
+            .init_core(voice_core, link_code(), CoreConfig { clock_mode: ClockMode::TargetFreqInt(LINK_BAUD) })
             .map_err(|e| format!("{:?}", e))?;
 
         let claimer = Self::resource_spec().claimer;
@@ -130,16 +129,16 @@ impl PigBio {
             cmd,
             event,
             arm,
-            tick_hz: tick.filter(|&hz| hz > 0).unwrap_or(TONE_HZ * TICKS_PER_CYCLE),
+            tick_hz: tick.filter(|&hz| hz > 0).unwrap_or(LINK_BAUD),
             edges: 0,
         })
     }
 
-    /// The pitch actually achieved after clock division.
-    pub fn tone_hz(&self) -> u32 { self.tick_hz / TICKS_PER_CYCLE }
+    /// The link speed actually achieved after clock division.
+    pub fn baud(&self) -> u32 { self.tick_hz }
 
-    /// Length of the self-test pulse in microseconds (one tick).
-    pub fn pulse_us(&self) -> u32 { 1_000_000 / self.tick_hz }
+    /// Length of the self-test pulse in microseconds (ten bit-times).
+    pub fn pulse_us(&self) -> u32 { 10_000_000 / self.tick_hz }
 
     /// Has the coin latch caught an edge? Returns the core's clock stamp for it.
     pub fn take_edge(&mut self) -> Option<u32> {
@@ -153,13 +152,19 @@ impl PigBio {
     /// Let the coin latch wait for the next edge.
     pub fn rearm(&mut self) { self.arm.csr.wo(bio_bdma::SFR_TXF3, 1); }
 
-    /// Queue a tone of `ms` milliseconds. Returns at once; the voice core plays it.
-    pub fn tone(&mut self, ms: u32) {
-        let cycles = (self.tone_hz() * ms / 1000).clamp(1, 0x00FF_FFFF);
-        self.cmd.csr.wo(bio_bdma::SFR_TXF1, cycles);
+    /// Send one line out of the link pin. Blocks until every byte is queued (a 170-character
+    /// line takes about 15 ms on the wire).
+    pub fn link_send(&mut self, line: &str) {
+        for &byte in line.as_bytes().iter().chain(b"\r\n") {
+            // the FIFO holds 8 words; wait for room so the link core never has bytes dropped
+            while self.cmd.csr.rf(bio_bdma::SFR_FLEVEL_PCLK_REGFIFO_LEVEL1) >= 7 {
+                xous::yield_slice();
+            }
+            self.cmd.csr.wo(bio_bdma::SFR_TXF1, byte as u32);
+        }
     }
 
-    /// Ask the voice core to pull the coin pin low for one tick (about 93 microseconds).
+    /// Ask the link core to pull the coin pin low for ten bit-times (about 87 microseconds).
     pub fn self_test_pulse(&mut self) { self.cmd.csr.wo(bio_bdma::SFR_TXF1, SELF_TEST); }
 }
 
@@ -177,33 +182,46 @@ bio_code!(
 
 #[rustfmt::skip]
 bio_code!(
-    voice_code,
-    PIGGY_VOICE_START,
-    PIGGY_VOICE_END,
-    "mv    x4, x17",         // FIFO1: output pin mask
+    link_code,
+    PIGGY_LINK_START,
+    PIGGY_LINK_END,
+    "mv    x4, x17",         // FIFO1: link pin mask
     "mv    x9, x17",         // FIFO1: coin pin mask (self-test only)
-    "mv    x26, x4",         // all pin actions apply to the output pin
+    "mv    x26, x4",         // all pin actions apply to the link pin
     "mv    x24, x4",         // make it an output
-    "mv    x23, x0",         // and drive it low
+    "mv    x22, x4",         // serial lines idle high
 "10:",
-    "mv    x6, x17",         // FIFO1: next command (blocks until the main CPU sends one)
+    "mv    x6, x17",         // FIFO1: next byte (blocks until the main CPU sends one)
     "blt   x6, x0, 50f",     // top bit set: self-test
-"20:",                       // play x6 cycles of the tone
-    "mv    x20, x0",         // two ticks low...
+    "li    x7, 8",           // eight data bits
+    "mv    x20, x0",         // wait for a tick, then...
+    "mv    x23, x0",         // ...start bit: low
+"20:",
+    "andi  x8, x6, 1",       // next bit, least significant first
+    "mv    x20, x0",         // one bit-time
+    "beq   x8, x0, 21f",
+    "mv    x22, x4",         // a 1: high
+    "j     22f",
+"21:",
+    "mv    x23, x0",         // a 0: low
+"22:",
+    "srli  x6, x6, 1",
+    "addi  x7, x7, -1",
+    "bne   x7, x0, 20b",
     "mv    x20, x0",
-    "mv    x22, x4",         // pin high
-    "mv    x20, x0",         // ...two ticks high
-    "mv    x20, x0",
-    "mv    x23, x0",         // pin low
-    "addi  x6, x6, -1",
-    "bne   x6, x0, 20b",
+    "mv    x22, x4",         // stop bit: high
+    "mv    x20, x0",         // hold it for a full bit-time
     "j     10b",
 "50:",                       // self-test: stand in for a coin by pulling the coin pin to ground.
                              // Only ever driven low, so a real coin on the contacts is harmless.
     "mv    x26, x9",
     "mv    x23, x0",         // value low
     "mv    x24, x9",         // coin pin becomes an output
-    "mv    x20, x0",         // hold for one tick
+    "li    x7, 10",
+"51:",
+    "mv    x20, x0",         // hold for ten bit-times
+    "addi  x7, x7, -1",
+    "bne   x7, x0, 51b",
     "mv    x25, x9",         // back to an input: the pull-up takes it high again
     "mv    x26, x4",
     "j     10b"
