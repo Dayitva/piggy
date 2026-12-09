@@ -30,7 +30,9 @@ const DEFAULT_PORT: u8 = 1; // PB
 const DEFAULT_PIN: u8 = 4; // PB4 = header pin 34, next to GND on pin 33
 // Reaction output (LED or active buzzer): config bytes 2,3 hold port/pin once byte 4 is 1.
 const DEFAULT_OUT_PORT: u8 = 1; // PB
-const DEFAULT_OUT_PIN: u8 = 3; // PB3 = header pin 32, on the other side of the same GND pin
+// PB2. Deliberately not PB3 or PB5: those are the pads either side of the coin pin and its
+// ground, and are left as inputs so a coin that touches them by accident shorts nothing.
+const DEFAULT_OUT_PIN: u8 = 2;
 
 pub struct Piggy {
     store: Keystore,

@@ -13,9 +13,9 @@ every time a coin drops. A contract on Base checks the signature and buys stock 
    the new total with its secp256k1 key.
 3. **Anyone relays it.** A small program on a nearby computer reads the signature over USB and
    submits it. The relay only pays gas; it cannot change what is bought or who receives it.
-4. **The contract buys.** `PiggyBank` checks the signature, pulls the owner's USDC (inside a
-   per-coin price and a daily coin limit the owner set) and buys stock straight into the
-   owner's wallet.
+4. **The contract buys.** `PiggyBank` checks the signature, pulls the owner's USDC and buys
+   stock straight into the owner's wallet. The owner sets the price per coin and a budget (the
+   USDC allowance): the pig can never spend more than that. A daily coin limit is optional.
 
 Signing a running total, rather than one message per coin, means one signature settles every
 coin dropped while the pig was offline, lost messages do not matter, and replay is impossible.
@@ -78,8 +78,8 @@ cd contracts && BASE_RPC_URL=https://mainnet.base.org forge test --hardfork base
 ## With a board
 
 1. Build and load the firmware: see [firmware/README.md](firmware/README.md).
-2. Wire the coin sensor between PB4 (header pin 34) and GND (pin 33). Optionally an LED or
-   buzzer between PB3 (pin 32) and GND.
+2. Wire it up (see [firmware/README.md](firmware/README.md)): coin contacts between PB4 and
+   the GND next to it, a green LED on PB1 and a red LED on PB12, each through a 1k resistor.
 3. `npm run setup` then `npm run live` in `app` (leave out `--sim`).
 
 For Base Sepolia, copy `app/.env.example` to `app/.env`, fill it in, and use the

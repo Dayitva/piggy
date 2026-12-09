@@ -19,6 +19,10 @@
 //!   piggy coins              -> PIGGY coins total=N sig=0x..
 //!   piggy drop               -> counts one coin, as if the sensor fired
 //!   piggy oink [n]           -> n beeps on the output pin
+//!   piggy light green|red    -> lights that LED for 1.5 s (the relay sends this after each
+//!                               purchase: green = bought, red = not bought). If no answer
+//!                               comes within 8 s of a coin, red blinks twice by itself:
+//!                               the coin is counted and will be bought later.
 //!   piggy counter            -> PIGGY counter mode=stored|hardware ...
 //!   piggy autostart [on|off] -> PIGGY autostart on|off. "on" makes the board start the piggy
 //!                               bank as soon as it gets power (hold PROG while plugging in
@@ -30,7 +34,7 @@
 mod pigbio;
 mod piggy;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bao1x_api::*;
@@ -40,6 +44,17 @@ use usb_bao1x::UsbHid;
 const COIN_GAP_MS: u64 = 80;
 /// How long to leave the latch disarmed after an edge, so bounce has died down.
 const SETTLE_MS: usize = 25;
+
+/// Status LEDs, driven as plain GPIO. Each sits next to a GND pad on the Dabao's edge, so an
+/// LED's two legs (2.54 mm apart) reach the pin and ground directly: green on PB1 with the GND
+/// below it, red on PB12 with the GND below it.
+const GREEN_LED: (IoxPort, u8) = (IoxPort::PB, 1);
+const RED_LED: (IoxPort, u8) = (IoxPort::PB, 12);
+const LIGHT_MS: u32 = 1500;
+/// How long to wait for the relay to report on a coin before blinking "saved for later".
+const ANSWER_WAIT_MS: u32 = 8000;
+/// Is the deadline `until` still ahead of `now`? (32-bit millisecond clock, wrap-safe.)
+fn before(now: u32, until: u32) -> bool { (until.wrapping_sub(now) as i32) > 0 }
 
 /// Send one protocol line to the host over USB serial. (println! only reaches the physical
 /// UART unless the debug console is hooked, which would also swallow our input.)
@@ -86,6 +101,9 @@ fn main() {
     // Set while `piggy selftest` is waiting for its own pulse, so that pulse is never a coin.
     let self_testing = Arc::new(AtomicBool::new(false));
     let self_test_caught = Arc::new(AtomicBool::new(false));
+    // When the last coin was counted, if nobody has yet said how its purchase went (0 = none).
+    // If no answer comes, the red LED blinks twice: "counted and saved, not bought yet".
+    let unanswered_since = Arc::new(AtomicU32::new(0));
 
     let iox = IoxHal::new();
     if bio.is_none() {
@@ -107,6 +125,7 @@ fn main() {
         let bio = bio.clone();
         let self_testing = self_testing.clone();
         let self_test_caught = self_test_caught.clone();
+        let unanswered_since = unanswered_since.clone();
         move || {
             let tt = ticktimer::Ticktimer::new().unwrap();
             let usb = UsbHid::new();
@@ -129,6 +148,7 @@ fn main() {
                         } else if is_new_coin && now >= quiet_until {
                             let line = bank.lock().unwrap().coin();
                             emit(&usb, &line);
+                            unanswered_since.store((tt.elapsed_ms() as u32) | 1, Ordering::SeqCst);
                             bio.lock().unwrap().tone(60);
                         }
                         tt.sleep_ms(SETTLE_MS).ok();
@@ -157,6 +177,7 @@ fn main() {
                             if rested_ms >= REST_MS {
                                 let line = bank.lock().unwrap().coin();
                                 emit(&usb, &line);
+                                unanswered_since.store((tt.elapsed_ms() as u32) | 1, Ordering::SeqCst);
                                 iox.set_gpio_pin_value(out_port, out_pin, IoxValue::High);
                                 tt.sleep_ms(60).ok();
                                 iox.set_gpio_pin_value(out_port, out_pin, IoxValue::Low);
@@ -170,6 +191,68 @@ fn main() {
             }
         }
     });
+
+    // Status LEDs: each stays lit until its deadline (a tick-timer time in ms) passes.
+    let green_until = Arc::new(AtomicU32::new(0));
+    let red_until = Arc::new(AtomicU32::new(0));
+    let (coin_pin, out_pin_pair) = ((port, pin), (out_port, out_pin));
+    let leds_usable = [GREEN_LED, RED_LED]
+        .iter()
+        .all(|l| (l.0 as u32, l.1) != (coin_pin.0 as u32, coin_pin.1) && (l.0 as u32, l.1) != (out_pin_pair.0 as u32, out_pin_pair.1));
+    if leds_usable {
+        std::thread::spawn({
+            let (green_until, red_until) = (green_until.clone(), red_until.clone());
+            let unanswered_since = unanswered_since.clone();
+            move || {
+                let tt = ticktimer::Ticktimer::new().unwrap();
+                let iox = IoxHal::new();
+                for led in [GREEN_LED, RED_LED] {
+                    iox.setup_pin(
+                        led.0,
+                        led.1,
+                        Some(IoxDir::Output),
+                        Some(IoxFunction::Gpio),
+                        None,
+                        None,
+                        Some(IoxEnable::Enable),
+                        Some(IoxDriveStrength::Drive4mA),
+                    );
+                    iox.set_gpio_pin_value(led.0, led.1, IoxValue::Low);
+                }
+                // lamp test at power-up: green, then red
+                for led in [GREEN_LED, RED_LED] {
+                    iox.set_gpio_pin_value(led.0, led.1, IoxValue::High);
+                    tt.sleep_ms(300).ok();
+                    iox.set_gpio_pin_value(led.0, led.1, IoxValue::Low);
+                }
+                let mut shown = (false, false);
+                loop {
+                    tt.sleep_ms(20).ok();
+                    let now = tt.elapsed_ms() as u32;
+                    let since = unanswered_since.load(Ordering::SeqCst);
+                    if since != 0 && now.wrapping_sub(since) > ANSWER_WAIT_MS {
+                        unanswered_since.store(0, Ordering::SeqCst);
+                        for _ in 0..2 {
+                            iox.set_gpio_pin_value(RED_LED.0, RED_LED.1, IoxValue::High);
+                            tt.sleep_ms(150).ok();
+                            iox.set_gpio_pin_value(RED_LED.0, RED_LED.1, IoxValue::Low);
+                            tt.sleep_ms(150).ok();
+                        }
+                        shown.1 = false;
+                        continue;
+                    }
+                    let want = (before(now, green_until.load(Ordering::SeqCst)), before(now, red_until.load(Ordering::SeqCst)));
+                    if want.0 != shown.0 {
+                        iox.set_gpio_pin_value(GREEN_LED.0, GREEN_LED.1, if want.0 { IoxValue::High } else { IoxValue::Low });
+                    }
+                    if want.1 != shown.1 {
+                        iox.set_gpio_pin_value(RED_LED.0, RED_LED.1, if want.1 { IoxValue::High } else { IoxValue::Low });
+                    }
+                    shown = want;
+                }
+            }
+        });
+    }
 
     // n beeps on the output pin
     let beep = |times: u32, on_ms: u32| {
@@ -270,6 +353,15 @@ fn main() {
             emit(&usb, if now_waiting { "PIGGY autostart off" } else { "PIGGY autostart on" });
             continue;
         }
+        if line == "piggy light green" || line == "piggy light red" {
+            let now = tt.elapsed_ms() as u32;
+            unanswered_since.store(0, Ordering::SeqCst);
+            let (on, off) = if line.ends_with("green") { (&green_until, &red_until) } else { (&red_until, &green_until) };
+            on.store(now.wrapping_add(LIGHT_MS), Ordering::SeqCst);
+            off.store(now, Ordering::SeqCst);
+            emit(&usb, if leds_usable { "PIGGY light ok" } else { "PIGGY error the LED pins are in use for the coin or buzzer" });
+            continue;
+        }
         if line == "piggy oink" || line.starts_with("piggy oink ") {
             let n = line[10..].trim().parse::<u32>().unwrap_or(2).clamp(1, 6);
             emit(&usb, "PIGGY oink ok");
@@ -278,6 +370,7 @@ fn main() {
         }
         let reply = bank.lock().unwrap().command(line);
         if line == "piggy drop" {
+            unanswered_since.store((tt.elapsed_ms() as u32) | 1, Ordering::SeqCst);
             beep(1, 60);
         }
         if let Some(reply) = reply {

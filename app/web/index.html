@@ -294,9 +294,10 @@
           <div class="sub">worth <b id="worth">$0.00</b> at <span id="price">—</span> a share</div>
         </div>
         <div class="card">
-          <h3>Today's limit</h3>
+          <h3 id="limittitle">Today's limit</h3>
           <div class="big"><span id="today">0</span><small id="cap">of 0</small></div>
-          <div class="bar"><i id="capbar"></i></div>
+          <div class="bar" id="capbarbox"><i id="capbar"></i></div>
+          <div class="sub" id="budgetsub" hidden></div>
         </div>
       </div>
     </div>
@@ -354,7 +355,8 @@
         <h3>Owner settings</h3>
         <label>Buys <select id="ostock"></select></label>
         <label>Per coin ($) <input type="text" id="oper" inputmode="decimal"></label>
-        <label>Coins a day <input type="text" id="omax" inputmode="numeric"></label>
+        <label>Coins a day <input type="text" id="omax" inputmode="numeric" placeholder="no limit"></label>
+        <label>Budget ($) <input type="text" id="obudget" inputmode="decimal"></label>
         <div class="foot"><button type="submit" id="osave">Save</button><button type="button" class="quiet" id="opause">Pause</button></div>
         <span class="msg" id="omsg"></span>
       </form>
@@ -423,11 +425,18 @@ function render(s, bump) {
   $("sym").textContent = s.symbol ?? "";
   $("worth").textContent = usd(Number(s.holding) * s.priceUsd);
   $("price").textContent = usd(s.priceUsd);
-  $("today").textContent = s.coinsToday;
-  $("cap").textContent = "of " + s.maxCoinsPerDay;
-  $("capbar").style.width = (s.maxCoinsPerDay ? Math.min(100, (s.coinsToday / s.maxCoinsPerDay) * 100) : 0) + "%";
+  // With a daily limit: coins used today. Without one: the budget that is left.
+  const coinsLeft = s.usdPerCoin ? Math.floor(s.budgetLeft / s.usdPerCoin + 1e-9) : 0;
+  $("limittitle").textContent = s.dailyLimit ? "Today's limit" : "Budget left";
+  $("today").textContent = s.dailyLimit ? s.coinsToday : usd(s.budgetLeft);
+  $("cap").textContent = s.dailyLimit ? "of " + s.maxCoinsPerDay : "";
+  $("capbarbox").hidden = !s.dailyLimit;
+  $("capbar").style.width = (s.dailyLimit ? Math.min(100, (s.coinsToday / s.maxCoinsPerDay) * 100) : 0) + "%";
+  $("budgetsub").hidden = s.dailyLimit;
+  $("budgetsub").textContent = `enough for ${coinsLeft} more coin${coinsLeft === 1 ? "" : "s"}`;
   $("rule").textContent = s.adopted
-    ? `Buys ${usd(s.usdPerCoin)} of ${s.symbol} per coin, at most ${s.maxCoinsPerDay} coins a day. Stock goes straight to the owner.`
+    ? `Buys ${usd(s.usdPerCoin)} of ${s.symbol} per coin` + (s.dailyLimit ? `, at most ${s.maxCoinsPerDay} coins a day` : "") +
+      `, until its budget of ${usd(s.budgetLeft)} runs out. Stock goes straight to the owner.`
     : "Not set up yet.";
   $("dev").textContent = s.device;
   $("owner").textContent = s.adopted ? s.owner : "—";
@@ -682,7 +691,8 @@ function renderOwner(s) {
   $("ostock").innerHTML = s.stocks.map((x) => `<option value="${esc(x.ticker)}">${esc(x.name)}</option>`).join("");
   $("ostock").value = s.ticker;
   $("oper").value = s.usdPerCoin;
-  $("omax").value = s.maxCoinsPerDay;
+  $("omax").value = s.dailyLimit ? s.maxCoinsPerDay : "";
+  $("obudget").value = s.budgetLeft;
 }
 async function ownerAct(url, body, working, done) {
   const msg = $("omsg");
@@ -700,7 +710,8 @@ async function ownerAct(url, body, working, done) {
 }
 $("ownerform").onsubmit = (e) => {
   e.preventDefault();
-  ownerAct("/api/owner/configure", { ticker: $("ostock").value, usdPerCoin: Number($("oper").value), maxCoinsPerDay: Number($("omax").value) }, "Saving…", "Saved.");
+  ownerAct("/api/owner/configure", { ticker: $("ostock").value, usdPerCoin: Number($("oper").value),
+    maxCoinsPerDay: $("omax").value.trim() === "" ? null : Number($("omax").value), budgetUsd: Number($("obudget").value) }, "Saving…", "Saved.");
 };
 $("opause").onclick = () => ownerAct("/api/owner/pause", { paused: !state.paused }, state.paused ? "Resuming…" : "Pausing…", state.paused ? "Resumed." : "Paused.");
 $("pledges").onclick = (e) => {

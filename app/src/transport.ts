@@ -34,6 +34,7 @@ export async function serialTransport(portPath: string, onLink?: (up: boolean) =
   let port: SerialPort | null = null;
   let closed = false;
   let buf = "";
+  let queue: Promise<void> = Promise.resolve();
 
   const open = (p: string) =>
     new Promise<void>((resolve, reject) => {
@@ -72,19 +73,25 @@ export async function serialTransport(portPath: string, onLink?: (up: boolean) =
 
   await open(portPath);
   return {
-    // The console reads keystrokes one at a time; pace them so none are dropped.
+    // Lines are written one after another, a byte at a time: the board reads slowly, and two
+    // lines sent at once must not interleave.
     send: (line) => {
-      const sp = port;
-      if (!sp) return;
-      const bytes = Buffer.from(line + "\n");
-      let i = 0;
-      const tick = () => {
-        if (i >= bytes.length || port !== sp) return;
-        sp.write(bytes.subarray(i, i + 1));
-        i++;
-        setTimeout(tick, 4);
-      };
-      tick();
+      queue = queue.then(
+        () =>
+          new Promise<void>((done) => {
+            const sp = port;
+            if (!sp) return done();
+            const bytes = Buffer.from(line + "\n");
+            let i = 0;
+            const tick = () => {
+              if (i >= bytes.length || port !== sp) return setTimeout(done, 30);
+              sp.write(bytes.subarray(i, i + 1));
+              i++;
+              setTimeout(tick, 4);
+            };
+            tick();
+          }),
+      );
     },
     onLine: (cb) => listeners.push(cb),
     close: () =>

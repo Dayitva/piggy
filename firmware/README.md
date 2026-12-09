@@ -58,7 +58,17 @@ The full list is at the top of `piggybank/src/main.rs`.
 
 ## Wiring
 
-| What | Header pins |
-| --- | --- |
-| Coin sensor | PB4 (pin 34) to GND (pin 33). Any contact, however brief, counts one coin. |
-| LED, active buzzer or passive piezo | PB3 (pin 32) to GND (pin 33). An LED needs a resistor (about 330 ohm). |
+The pads named here are printed on the Dabao's edge. Everything runs at 3.3 V.
+
+| What | Where | Notes |
+| --- | --- | --- |
+| Coin contacts | PB4 and the GND pad next to it | Two bare tips a few mm apart. Any contact, however brief, counts one coin. PB5 and PB3, the pads either side, are left as inputs. |
+| Green LED | PB1, through a 1k resistor, to GND | Lit by the relay when a purchase goes through. |
+| Red LED | PB12, through a 1k resistor, to GND | Lit when a coin was not bought. Blinks twice by itself if no answer comes within 8 s: the coin is counted and saved for later. |
+| Tone output | PB2 to GND | For a passive piezo. An active or magnetic buzzer draws too much for a pin; drive it from something else. |
+
+No soldering is needed: lay the board on a breadboard and push a jumper's pin through a pad's
+hole into the breadboard beneath. Check each one with a multimeter, since the pin can sit loose.
+
+Two 1k resistors side by side (500 ohm) make an LED brighter and stay inside the 4 mA the pins
+are set to supply.

@@ -62,11 +62,17 @@ export function ask<K extends DeviceMsg["kind"]>(
   });
 }
 
+/** The contract needs some daily limit; this value (the largest it accepts) means "none". */
+export const NO_DAILY_LIMIT = 4_294_967_295;
+
 export interface SetupOptions {
   ownerKey: Hex;
   ticker: Ticker;
   usdPerCoin: string; // e.g. "1" or "0.25"
-  maxCoinsPerDay: number;
+  /** Coins bought per day at most. Leave out for no daily limit. */
+  maxCoinsPerDay?: number;
+  /** The most the pig may ever spend, in dollars: the USDC allowance. Default 100. */
+  budgetUsd?: string;
   slippageBps?: number;
   /** Local chains only: mint mock USDC to the owner so the demo has money to spend. */
   mintTestUsdc?: string;
@@ -89,6 +95,7 @@ export async function setup(t: Transport, opts: SetupOptions) {
   if (!stock) throw new Error(`${opts.ticker} is not in this deployment`);
   const perCoin = parseUnits(opts.usdPerCoin, USDC_DECIMALS);
   const slippage = opts.slippageBps ?? 100;
+  const maxPerDay = opts.maxCoinsPerDay ?? NO_DAILY_LIMIT;
 
   if (opts.mintTestUsdc) {
     const h = await wallet.writeContract({
@@ -103,19 +110,20 @@ export async function setup(t: Transport, opts: SetupOptions) {
   if (existing.owner.toLowerCase() === account.address.toLowerCase()) {
     hash = await wallet.writeContract({
       address: bank, abi: piggyAbi, functionName: "configure",
-      args: [id.addr, stock, perCoin, opts.maxCoinsPerDay, slippage],
+      args: [id.addr, stock, perCoin, maxPerDay, slippage],
     });
   } else {
     const adopt = await ask(t, `piggy adopt ${account.address.slice(2)}`, "adopt");
     hash = await wallet.writeContract({
       address: bank, abi: piggyAbi, functionName: "adopt",
-      args: [id.addr, adopt.total, adopt.sig, stock, perCoin, opts.maxCoinsPerDay, slippage],
+      args: [id.addr, adopt.total, adopt.sig, stock, perCoin, maxPerDay, slippage],
     });
   }
   await pub.waitForTransactionReceipt({ hash });
 
-  // Allowance = one week of the daily cap. The cap bounds daily spend; this bounds total exposure.
-  const allowance = perCoin * BigInt(opts.maxCoinsPerDay) * 7n;
+  // The budget is the hard ceiling on what a lost or faulty pig can spend: the contract can
+  // never take more than this allowance, whatever the daily limit is.
+  const allowance = parseUnits(opts.budgetUsd ?? "100", USDC_DECIMALS);
   const h2 = await wallet.writeContract({ address: dep.usdc, abi: erc20Abi, functionName: "approve", args: [bank, allowance] });
   await pub.waitForTransactionReceipt({ hash: h2 });
 
@@ -198,6 +206,8 @@ function reason(e: unknown): string {
   const plain: Record<string, string> = {
     NothingToSettle: "already paid for",
     DailyCapReached: "today's coin limit is reached; the coin is saved and will be bought tomorrow",
+    ERC20InsufficientAllowance: "the budget is used up; the coin is saved until the owner tops it up",
+    ERC20InsufficientBalance: "the owner's wallet is out of dollars; the coin is saved",
     NotAdopted: "this piggy bank has no owner yet — run setup",
     Paused: "the owner has paused this piggy bank",
     BadSignature: "signature rejected — the device is set up for a different contract; run setup",

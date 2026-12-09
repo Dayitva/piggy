@@ -18,6 +18,9 @@ export const piggyAbi = parseAbi([
   "event Fed(address indexed device, address indexed from, address indexed owner, address stock, uint256 usdcIn, uint256 stockOut, string note)",
   "event Pledged(address indexed device, address indexed sponsor, uint96 usdcPerCoin, uint32 coins)",
   "event Matched(address indexed device, address indexed sponsor, uint64 coins, uint256 usdcIn)",
+  // raised by the dollar token inside settle() when the owner's budget or balance runs out
+  "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
+  "error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)",
   "error ZeroAmount()", "error NoteTooLong()", "error TooManyPledges()", "error PledgeTooSmall()", "error NoSuchPledge()",
   "event CoinsSettled(address indexed device, address indexed owner, address indexed stock, uint64 coins, uint64 settledTotal, uint256 usdcIn, uint256 stockOut)",
   "error ZeroAddress()", "error BadSignature()", "error AlreadyAdopted()", "error NotOwner()", "error NotAdopted()",

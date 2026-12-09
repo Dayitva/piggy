@@ -14,7 +14,7 @@ import { encodeFunctionData, formatUnits, isAddress, parseUnits, toHex, type Add
 import { STOCKS, STOCK_DECIMALS, USDC_DECIMALS, stockByTicker, type Ticker } from "./stocks";
 import { erc20Abi, piggyAbi, swapAbi } from "./abi";
 import { LOCAL_FRIENDS, chainId, chainName, explorer, isLocal, loadDeployment, ownerKey, relayerKey, rpcUrl } from "./config";
-import { ask, clients, relay } from "./piggy";
+import { NO_DAILY_LIMIT, ask, clients, relay } from "./piggy";
 import { findBoardPort, serialTransport, simTransport, type Transport } from "./transport";
 
 const PORT = Number(process.env.PORT ?? 3005);
@@ -130,7 +130,13 @@ async function snapshot() {
   const adopted = p.owner !== "0x0000000000000000000000000000000000000000";
   const ticker = Object.entries(dep.stocks).find(([, a]) => same(a, p.stock))?.[0] as Ticker | undefined;
   const info = ticker ? stockByTicker(ticker) : undefined;
-  const price = adopted ? await pub.readContract({ address: dep.swap, abi: swapAbi, functionName: "priceOf", args: [p.stock] }) : 0n;
+  const [price, allowance, balance] = adopted
+    ? await Promise.all([
+        pub.readContract({ address: dep.swap, abi: swapAbi, functionName: "priceOf", args: [p.stock] }),
+        pub.readContract({ address: dep.usdc, abi: erc20Abi, functionName: "allowance", args: [p.owner, bank] }),
+        pub.readContract({ address: dep.usdc, abi: erc20Abi, functionName: "balanceOf", args: [p.owner] }),
+      ])
+    : [0n, 0n, 0n];
   // What this piggy bank has received of its current stock: coins plus gifts.
   const holding =
     of("CoinsSettled").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n) +
@@ -153,6 +159,9 @@ async function snapshot() {
     color: info?.color ?? "#d9a441",
     usdPerCoin: usdcOf(p.usdcPerCoin),
     maxCoinsPerDay: p.maxCoinsPerDay,
+    dailyLimit: p.maxCoinsPerDay < NO_DAILY_LIMIT,
+    // What the pig can still spend: the smaller of what the owner approved and what they hold.
+    budgetLeft: usdcOf(allowance < balance ? allowance : balance),
     coinsToday: p.day === today ? p.coinsToday : 0,
     coinsCounted: Number(counted),
     coinsPaid: Number(p.settled),
@@ -198,6 +207,7 @@ await relay(t, relayerKey(), {
     if (isNew) send({ type: "coin", total: Number(total), sig });
   },
   onSettled: async (s) => {
+    t.send("piggy light green");
     const seen = coinSeenAt.get(s.settledTotal.toString());
     const ms = seen ? Date.now() - seen : null;
     const state = await snapshot();
@@ -209,7 +219,9 @@ await relay(t, relayerKey(), {
     });
   },
   onSkip: async (why) => {
-    if (why !== "already paid for") send({ type: "skip", why, state: await snapshot() });
+    if (why === "already paid for") return;
+    t.send("piggy light red");
+    send({ type: "skip", why, state: await snapshot() });
   },
 });
 
@@ -224,6 +236,7 @@ setInterval(async () => {
   for (const l of batch) {
     if (l.eventName === "Fed") {
       t.send("piggy oink 3");
+      t.send("piggy light green");
       send({ type: "fed", ...fedRow(l), state: (state ??= await snapshot()) });
     } else if (l.eventName !== "CoinsSettled" && l.eventName !== "Matched") {
       send({ type: "pledged", state: (state ??= await snapshot()) });
@@ -336,12 +349,21 @@ async function ownerConfigure(body: Record<string, unknown>) {
   const stock = dep.stocks[String(body.ticker)] as Address | undefined;
   if (!stock) throw new Error("unknown stock");
   const per = toUsdc(amount(body.usdPerCoin, 0.01, 100, "amount per coin"));
-  const max = Math.round(amount(body.maxCoinsPerDay, 1, 1000, "daily limit"));
+  // an empty daily limit means none
+  const noLimit = body.maxCoinsPerDay === null || body.maxCoinsPerDay === undefined || body.maxCoinsPerDay === "";
+  const max = noLimit ? NO_DAILY_LIMIT : Math.round(amount(body.maxCoinsPerDay, 1, 100000, "daily limit"));
+  const budget = toUsdc(amount(body.budgetUsd, 0, 100000, "budget"));
   await wait(await owner.wallet.writeContract({
     address: bank, abi: piggyAbi, functionName: "configure", args: [device, stock, per, max, p.maxSlippageBps],
   }));
-  // Keep the spending allowance at one week of the daily limit.
-  await wait(await owner.wallet.writeContract({ address: dep.usdc, abi: erc20Abi, functionName: "approve", args: [bank, per * BigInt(max) * 7n] }));
+  // The budget is the allowance: the most the pig can ever take from the owner.
+  await wait(await owner.wallet.writeContract({ address: dep.usdc, abi: erc20Abi, functionName: "approve", args: [bank, budget] }));
+  // Test networks: make sure the owner actually holds the test dollars they budgeted.
+  const balance = await pub.readContract({ address: dep.usdc, abi: erc20Abi, functionName: "balanceOf", args: [owner.account.address] });
+  if (balance < budget) {
+    await wait(await owner.wallet.writeContract({ address: dep.usdc, abi: erc20Abi, functionName: "mint", args: [owner.account.address, budget - balance] }));
+  }
+  t.send("piggy coins"); // buy anything that was waiting on a limit or the budget
 }
 async function ownerPause(body: Record<string, unknown>) {
   await asOwner();

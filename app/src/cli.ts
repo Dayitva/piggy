@@ -1,6 +1,6 @@
 // Piggy bank host tool.
 //   npm run ports                     list serial ports
-//   npm run setup -- [--sim] [--stock NVDA] [--per-coin 1] [--max-per-day 20]
+//   npm run setup -- [--sim] [--stock NVDA] [--per-coin 1] [--budget 100] [--max-per-day 20]
 //   npm run relay -- [--sim]          listen for coins and buy stock (in --sim, Enter drops a coin)
 //   npm run status -- [--sim]
 // Without --sim the tool talks to the Baochip board over USB (override the port with PIGGY_PORT).
@@ -38,12 +38,14 @@ async function main() {
       ownerKey: ownerKey(),
       ticker: opt("stock", "NVDA") as Ticker,
       usdPerCoin: opt("per-coin", "1"),
-      maxCoinsPerDay: Number(opt("max-per-day", "20")),
+      maxCoinsPerDay: args.includes("--max-per-day") ? Number(opt("max-per-day", "20")) : undefined,
+      budgetUsd: opt("budget", "100"),
       mintTestUsdc: "100", // every deployment so far uses test dollars
     });
     console.log(`piggy bank ${r.device} now belongs to ${r.owner}`);
-    console.log(`each coin buys $${formatUnits(r.perCoin, USDC_DECIMALS)} of ${opt("stock", "NVDA")}, up to ${opt("max-per-day", "20")} coins a day`);
-    console.log(`spending allowance: $${formatUnits(r.allowance, USDC_DECIMALS)}`);
+    const limit = args.includes("--max-per-day") ? `up to ${opt("max-per-day", "20")} coins a day` : "no daily limit";
+    console.log(`each coin buys $${formatUnits(r.perCoin, USDC_DECIMALS)} of ${opt("stock", "NVDA")}, ${limit}`);
+    console.log(`budget: $${formatUnits(r.allowance, USDC_DECIMALS)} (the most this pig can ever spend until you raise it)`);
     await t.close();
   } else if (cmd === "status") {
     const id = await ask(t, "piggy id", "id");
