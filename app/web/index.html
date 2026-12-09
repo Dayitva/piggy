@@ -401,8 +401,13 @@ $("sound").onclick = () => {
 function render(s, bump) {
   state = s;
   document.documentElement.style.setProperty("--accent", s.color);
-  $("chip").textContent = s.sim ? "software stand-in " + short(s.device) : s.linkUp ? "Baochip " + short(s.device) : "board unplugged";
-  if (!s.sim) $("live").classList.toggle("on", s.linkUp && sseUp);
+  $("chip").textContent = s.sim ? "software stand-in " + short(s.device)
+    : s.watchOnly ? "running on its own " + short(s.device)
+    : s.linkUp ? "Baochip " + short(s.device) : "board unplugged";
+  if (!s.sim) $("live").classList.toggle("on", (s.linkUp || s.watchOnly) && sseUp);
+  // a pig running on its own takes real coins only
+  $("drop").hidden = s.watchOnly;
+  document.querySelector(".controls .hint").hidden = s.watchOnly;
   renderOwner(s);
   $("chain").textContent = s.chain;
   const banner = $("banner");
@@ -554,9 +559,9 @@ function startRun(total, sig) {
   const at = (ms, f) => setTimeout(() => me === run && f(), reduced ? 0 : ms);
   at(480, () => {
     setStep(0, "done"); setStep(1, "on");
-    $("d2").innerHTML = `Signed "<b>${total} coins</b>"<br>${short(sig, 12, 8)}`;
+    $("d2").innerHTML = `Signed "<b>${total} coins</b>"<br>${sig ? short(sig, 12, 8) : "with the key inside the chip"}`;
   });
-  at(900, () => { setStep(1, "done"); setStep(2, "on"); $("d3").textContent = "Sent to the PiggyBank contract."; });
+  at(900, () => { setStep(1, "done"); setStep(2, "on"); $("d3").textContent = state?.watchOnly ? "Sent over Wi-Fi by the pig's own radio." : "Sent to the PiggyBank contract."; });
   at(1250, () => { steps[2].dataset.ready = "1"; if (pending) finishRun(pending); });
   steps[2].dataset.ready = "";
 }
@@ -586,7 +591,7 @@ async function load() {
 }
 function listen() {
   const es = new EventSource("/api/events");
-  es.onopen = () => { sseUp = true; $("live").classList.toggle("on", !state || state.sim || state.linkUp); };
+  es.onopen = () => { sseUp = true; $("live").classList.toggle("on", !state || state.sim || state.linkUp || state.watchOnly); };
   es.onerror = () => { sseUp = false; $("live").classList.remove("on"); };
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);

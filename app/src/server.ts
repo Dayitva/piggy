@@ -42,13 +42,19 @@ const send = (event: Record<string, unknown>) => {
 // ---- the device
 let linkUp = true;
 let t: Transport & { drop?: () => void };
+// With no board on USB the page still works: it watches the chain for a pig that is running on
+// its own (through the ESP32 and the hosted relay). That pig is the last one this computer saw,
+// or `--watch 0x...`.
+let watchOnly = false;
+const lastDeviceFile = path.resolve(process.cwd(), `.piggy/last-device-${chainId()}.txt`);
+const boardPort = sim ? null : await findBoardPort();
 if (sim) t = simTransport();
-else {
-  const port = await findBoardPort();
-  if (!port) {
-    console.error("no Baochip board found on USB. Plug it in, or run with --sim.");
-    process.exit(1);
-  }
+else if (!boardPort) {
+  watchOnly = true;
+  linkUp = false;
+  t = { send: () => {}, onLine: () => {}, close: async () => {} };
+} else {
+  const port = boardPort;
   t = await serialTransport(port, (up) => {
     linkUp = up;
     send({ type: "link", up });
@@ -57,9 +63,26 @@ else {
   });
 }
 
-const id = await ask(t, "piggy id", "id");
-const device = id.addr;
-let counted = id.total; // coins the chip has counted
+let device: Address;
+let counted = 0n; // coins the chip has counted
+if (watchOnly) {
+  const at = process.argv.indexOf("--watch");
+  const given = at >= 0 ? process.argv[at + 1] : fs.existsSync(lastDeviceFile) ? fs.readFileSync(lastDeviceFile, "utf8").trim() : "";
+  if (!isAddress(given)) {
+    console.error("no Baochip board found on USB, and no pig to watch. Plug the board in, pass --watch 0x<address>, or run with --sim.");
+    process.exit(1);
+  }
+  device = given;
+  console.log(`no board on USB: watching ${device} on chain`);
+} else {
+  const id = await ask(t, "piggy id", "id");
+  device = id.addr;
+  counted = id.total;
+  if (!sim) {
+    fs.mkdirSync(path.dirname(lastDeviceFile), { recursive: true });
+    fs.writeFileSync(lastDeviceFile, device);
+  }
+}
 const coinSeenAt = new Map<string, number>();
 
 // ---- an in-memory index of this pig's events. Public RPCs cap how many blocks one log query
@@ -147,6 +170,7 @@ async function snapshot() {
     sim,
     local: isLocal,
     linkUp,
+    watchOnly,
     adopted,
     chain: chainName(),
     explorer: explorer(),
@@ -163,7 +187,7 @@ async function snapshot() {
     // What the pig can still spend: the smaller of what the owner approved and what they hold.
     budgetLeft: usdcOf(allowance < balance ? allowance : balance),
     coinsToday: p.day === today ? p.coinsToday : 0,
-    coinsCounted: Number(counted),
+    coinsCounted: Number(watchOnly ? p.settled : counted),
     coinsPaid: Number(p.settled),
     paused: p.paused,
     holding: stockOf(holding),
@@ -199,7 +223,7 @@ async function history() {
           });
 }
 
-await relay(t, relayerKey(), {
+if (!watchOnly) await relay(t, relayerKey(), {
   onCoin: (total: bigint, sig: Hex) => {
     const isNew = total > counted;
     if (isNew) counted = total;
@@ -234,7 +258,16 @@ setInterval(async () => {
   if (!batch.length) return;
   let state: Awaited<ReturnType<typeof snapshot>> | null = null;
   for (const l of batch) {
-    if (l.eventName === "Fed") {
+    if (l.eventName === "CoinsSettled" && watchOnly) {
+      // The pig settled these itself. Show the coin going in, then the purchase.
+      const row = {
+        coins: Number(l.args.coins), settledTotal: Number(l.args.settledTotal), usd: usdcOf(l.args.usdcIn!),
+        stock: stockOf(l.args.stockOut!), hash: l.transactionHash, matches: matchesFor(l.transactionHash),
+      };
+      send({ type: "coin", total: row.settledTotal, sig: null });
+      const st = (state ??= await snapshot());
+      setTimeout(() => send({ type: "settled", kind: "coins", ...row, ms: null, state: st }), 600);
+    } else if (l.eventName === "Fed") {
       t.send("piggy oink 3");
       t.send("piggy light green");
       send({ type: "fed", ...fedRow(l), state: (state ??= await snapshot()) });
@@ -378,7 +411,10 @@ async function ownerRemovePledge(body: Record<string, unknown>) {
 
 const page = path.resolve(process.cwd(), "web/index.html");
 const posts: Record<string, (body: Record<string, unknown>) => Promise<unknown>> = {
-  "/api/drop": async () => void t.send("piggy drop"), // counts a coin exactly as the sensor would
+  "/api/drop": async () => {
+    if (watchOnly) throw new Error("the board is not attached to this computer");
+    t.send("piggy drop"); // counts a coin exactly as the sensor would
+  },
   "/api/tx/feed": feedTx,
   "/api/tx/pledge": pledgeTx,
   "/api/local/feed": localFeed,
@@ -418,6 +454,6 @@ http
     }
   })
   .listen(PORT, "127.0.0.1", () =>
-    console.log(`piggy bank ${device} on ${chainName()}, live at http://localhost:${PORT}${sim ? " (software stand-in)" : ""}`));
+    console.log(`piggy bank ${device} on ${chainName()}, live at http://localhost:${PORT}${sim ? " (software stand-in)" : watchOnly ? " (watching; board not attached)" : ""}`));
 
 setInterval(() => streams.forEach((s) => s.write(": ping\n\n")), 20_000);
