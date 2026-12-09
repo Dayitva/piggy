@@ -18,3 +18,7 @@ Deploy the `relay/` folder to Vercel as its own project, with these environment 
 | `PIGGY_BANK` | The contract address from `app/deployments/<chain>.json` |
 
 `GET /api/relay` is a health check. `POST /api/relay` takes `{"device","total","sig"}`.
+
+Deploy with the Vercel CLI from this folder (`vercel deploy --prod`). Do not connect the Vercel
+project to the Git repository: it would build from the repository root, find no function there,
+and replace the working relay with one that answers "not found" on every push.
