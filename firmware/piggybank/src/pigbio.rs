@@ -162,20 +162,47 @@ impl PigBio {
     /// Bytes queued for the link core and not yet picked up by it.
     pub fn link_backlog(&self) -> u32 { self.cmd.csr.rf(bio_bdma::SFR_FLEVEL_PCLK_REGFIFO_LEVEL1) }
 
-    /// Send one line out of the link pin. Blocks until every byte is queued (a 170-character
-    /// line takes about 15 ms on the wire).
+    /// Send one line out of the link pin, followed by " ~" and a CRC-16 of the line in hex so
+    /// the receiver can discard a damaged copy. Blocks until every byte is queued (a
+    /// 210-character line takes about 20 ms on the wire).
     pub fn link_send(&mut self, line: &str) {
-        for &byte in line.as_bytes().iter().chain(b"\r\n") {
+        let tail = format!(" ~{:04x}\r\n", crc16(line.as_bytes()));
+        for &byte in line.as_bytes().iter().chain(tail.as_bytes()) {
             // the FIFO holds 8 words; wait for room so the link core never has bytes dropped
+            // Wait by spinning, not by yielding. If this thread gives up the processor while
+            // nothing else needs it, the system idles the main CPU, and the BIO core's clock
+            // shifts with it: the bits on the wire come out at the wrong speed. That only shows
+            // when nothing else is keeping the CPU busy, such as with no USB host attached.
             while self.cmd.csr.rf(bio_bdma::SFR_FLEVEL_PCLK_REGFIFO_LEVEL1) >= 7 {
-                xous::yield_slice();
+                core::hint::spin_loop();
             }
             self.cmd.csr.wo(bio_bdma::SFR_TXF1, byte as u32);
+        }
+        // Stay awake until the last queued byte has fully left the pin.
+        while self.cmd.csr.rf(bio_bdma::SFR_FLEVEL_PCLK_REGFIFO_LEVEL1) > 0 {
+            core::hint::spin_loop();
+        }
+        let done = self.cmd.csr.r(bio_bdma::SFR_FLEVEL); // a register read is a fixed, small delay
+        for _ in 0..40_000 {
+            core::hint::black_box(done);
+            core::hint::spin_loop();
         }
     }
 
     /// Ask the link core to pull the coin pin low for ten bit-times (about 87 microseconds).
     pub fn self_test_pulse(&mut self) { self.cmd.csr.wo(bio_bdma::SFR_TXF1, SELF_TEST); }
+}
+
+/// CRC-16/CCITT-FALSE (polynomial 0x1021, start 0xFFFF).
+pub fn crc16(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0xFFFF;
+    for &b in data {
+        crc ^= (b as u16) << 8;
+        for _ in 0..8 {
+            crc = if crc & 0x8000 != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
+        }
+    }
+    crc
 }
 
 #[rustfmt::skip]

@@ -59,6 +59,13 @@ fn before(now: u32, until: u32) -> bool { (until.wrapping_sub(now) as i32) > 0 }
 
 /// The BIO link transmitter, once it is up. Everything said over USB is repeated on it.
 static LINK: OnceLock<Arc<Mutex<pigbio::PigBio>>> = OnceLock::new();
+/// The newest signed coin total. It is repeated on the link (twice quickly after it changes,
+/// then every few seconds) so that one damaged or missed transmission can never lose a coin,
+/// and so a radio board that restarts learns the total again within seconds.
+static LATEST_COINS: Mutex<String> = Mutex::new(String::new());
+static QUICK_REPEATS: AtomicU32 = AtomicU32::new(0);
+const QUICK_REPEAT_MS: u64 = 250;
+const SLOW_REPEAT_MS: u64 = 4000;
 
 /// Send one protocol line to the host over USB serial, and out of the link pin. (println! only reaches the physical
 /// UART unless the debug console is hooked, which would also swallow our input.)
@@ -78,6 +85,10 @@ fn emit(usb: &UsbHid, line: &str) {
     }
     if let Some(link) = LINK.get() {
         link.lock().unwrap().link_send(line);
+    }
+    if line.starts_with("PIGGY coins ") {
+        *LATEST_COINS.lock().unwrap() = line.to_string();
+        QUICK_REPEATS.store(2, Ordering::SeqCst);
     }
     log::info!("{}", line);
 }
@@ -108,6 +119,7 @@ fn main() {
     if let Some(b) = &bio {
         LINK.set(b.clone()).ok();
     }
+    *LATEST_COINS.lock().unwrap() = bank.lock().unwrap().coins_line();
     // Set while `piggy selftest` is waiting for its own pulse, so that pulse is never a coin.
     let self_testing = Arc::new(AtomicBool::new(false));
     let self_test_caught = Arc::new(AtomicBool::new(false));
@@ -145,9 +157,23 @@ fn main() {
                     // Handing the pin over to the BIO produces one stray edge at power-up.
                     // Nothing in the first half second is a coin.
                     let quiet_until = tt.elapsed_ms() + 500;
+                    let mut last_repeat: u64 = 0;
                     loop {
                         tt.sleep_ms(2).ok();
                         if bio.lock().unwrap().take_edge().is_none() {
+                            // nothing at the coin slot: repeat the latest total on the link when due
+                            let now = tt.elapsed_ms();
+                            let quick = QUICK_REPEATS.load(Ordering::SeqCst) > 0;
+                            if now.saturating_sub(last_repeat) >= if quick { QUICK_REPEAT_MS } else { SLOW_REPEAT_MS } {
+                                last_repeat = now;
+                                if quick {
+                                    QUICK_REPEATS.fetch_sub(1, Ordering::SeqCst);
+                                }
+                                let line = LATEST_COINS.lock().unwrap().clone();
+                                if !line.is_empty() {
+                                    bio.lock().unwrap().link_send(&line);
+                                }
+                            }
                             continue;
                         }
                         let now = tt.elapsed_ms();

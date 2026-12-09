@@ -207,7 +207,7 @@ impl Piggy {
         format!("PIGGY id addr=0x{} total={} domain=0x{}", hex::encode(self.address), self.total, hex::encode(self.domain))
     }
 
-    fn coins_line(&self) -> String {
+    pub fn coins_line(&self) -> String {
         let mut h = Keccak256::new();
         h.update(self.domain);
         h.update(b"coins");
