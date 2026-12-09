@@ -39,13 +39,15 @@ Signing is done in software; the chip's public-key accelerator is not used.
 ## What has been run, and what has not
 
 - The firmware runs on a real Dabao board: key generation, signing, the BIO coin latch and its
-  self-test, persistence across restarts, autostart.
-- The whole path has run with the real board on a local chain and on Base Sepolia.
-- It has run with no computer in the loop: coin, Dabao, ESP32 over Wi-Fi, hosted relay, Base
-  Sepolia. That coin came from the `piggy drop` command, and the boards were still powered
-  from a laptop.
-- Not yet done with a physical coin: coins so far come from the `piggy drop` command and the
-  self-test pulse. The tone output has not been listened to.
+  self-test, the BIO serial link, persistence across restarts, autostart.
+- Physical coins work: a coin touched across two bare wire tips is counted and bought.
+- It runs with no computer in the loop. With both boards on a phone charger, a coin goes
+  Dabao, ESP32 over Wi-Fi, hosted relay, Base Sepolia, and the green light comes on.
+- When the relay was down, the pig kept the coins and bought them all once it came back.
+- The contract has 27 tests, the relay and page have 22 end-to-end checks and 20 browser checks.
+- Wiring is solderless (pins pushed through the board's holes), which has come loose more than
+  once. The link carries checksums and repeats so a bad connection loses no coins, but a loose
+  wire still stops the pig until it is reseated.
 - Paying from a browser wallet is checked with a simulated wallet, not a real one.
 - Base Sepolia uses stand-in dollars and stocks that anyone can mint, and a fixed-price
   stand-in exchange.
