@@ -212,7 +212,8 @@ impl Piggy {
         h.update(self.domain);
         h.update(b"coins");
         h.update(self.total.to_be_bytes());
-        format!("PIGGY coins total={} sig=0x{}", self.total, self.sign(&h.finalize()))
+        // addr is included so a radio board that only ever hears this line knows whose coins they are
+        format!("PIGGY coins total={} sig=0x{} addr=0x{}", self.total, self.sign(&h.finalize()), hex::encode(self.address))
     }
 
     pub fn command(&mut self, line: &str) -> Option<String> {

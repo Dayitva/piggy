@@ -391,7 +391,8 @@ fn main() {
             let (on, off) = if line.ends_with("green") { (&green_until, &red_until) } else { (&red_until, &green_until) };
             on.store(now.wrapping_add(LIGHT_MS), Ordering::SeqCst);
             off.store(now, Ordering::SeqCst);
-            emit(&usb, if leds_usable { "PIGGY light ok" } else { "PIGGY error the LED pins are in use for the coin or buzzer" });
+            // repeated on the link, so a radio board holding the LEDs lights the same one
+            emit(&usb, if line.ends_with("green") { "PIGGY light green" } else { "PIGGY light red" });
             continue;
         }
         if line == "piggy oink" || line.starts_with("piggy oink ") {
