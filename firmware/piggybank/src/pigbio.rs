@@ -152,6 +152,16 @@ impl PigBio {
     /// Let the coin latch wait for the next edge.
     pub fn rearm(&mut self) { self.arm.csr.wo(bio_bdma::SFR_TXF3, 1); }
 
+    /// Hold the link pin low for `ms` milliseconds, then return it to idle high. A receiver sees
+    /// this as a "break"; reading the pin meanwhile shows whether the BIO really drives it.
+    pub fn link_break(&mut self, ms: u32) {
+        let ticks = (self.tick_hz / 1000 * ms).clamp(1, 0x00FF_FFFF);
+        self.cmd.csr.wo(bio_bdma::SFR_TXF1, 0x4000_0000 | ticks);
+    }
+
+    /// Bytes queued for the link core and not yet picked up by it.
+    pub fn link_backlog(&self) -> u32 { self.cmd.csr.rf(bio_bdma::SFR_FLEVEL_PCLK_REGFIFO_LEVEL1) }
+
     /// Send one line out of the link pin. Blocks until every byte is queued (a 170-character
     /// line takes about 15 ms on the wire).
     pub fn link_send(&mut self, line: &str) {
@@ -193,6 +203,8 @@ bio_code!(
 "10:",
     "mv    x6, x17",         // FIFO1: next byte (blocks until the main CPU sends one)
     "blt   x6, x0, 50f",     // top bit set: self-test
+    "srli  x8, x6, 30",
+    "bne   x8, x0, 60f",     // bit 30 set: hold the line low (link test)
     "li    x7, 8",           // eight data bits
     "mv    x20, x0",         // wait for a tick, then...
     "mv    x23, x0",         // ...start bit: low
@@ -224,5 +236,15 @@ bio_code!(
     "bne   x7, x0, 51b",
     "mv    x25, x9",         // back to an input: the pull-up takes it high again
     "mv    x26, x4",
+    "j     10b",
+"60:",                       // link test: hold the link pin low for the low 24 bits' worth of ticks
+    "slli  x7, x6, 8",
+    "srli  x7, x7, 8",
+    "mv    x23, x0",         // low
+"61:",
+    "mv    x20, x0",
+    "addi  x7, x7, -1",
+    "bne   x7, x0, 61b",
+    "mv    x22, x4",         // back to idle high
     "j     10b"
 );

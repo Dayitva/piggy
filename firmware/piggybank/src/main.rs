@@ -309,6 +309,33 @@ fn main() {
             emit(&usb, &reply);
             continue;
         }
+        if line == "piggy linktest" {
+            let Some(b) = &bio else {
+                emit(&usb, "PIGGY linktest failed (BIO not in use)");
+                continue;
+            };
+            let read = || if iox.get_gpio_pin_value(out_port, out_pin) == IoxValue::High { 1 } else { 0 };
+            let before = read();
+            b.lock().unwrap().link_break(600);
+            tt.sleep_ms(250).ok();
+            let during = read();
+            tt.sleep_ms(600).ok();
+            let after = read();
+            let verdict = if (before, during, after) == (1, 0, 1) { "ok" } else { "failed" };
+            emit(&usb, &format!("PIGGY linktest {} pin idle={} held_low={} released={}", verdict, before, during, after));
+            continue;
+        }
+        if line == "piggy pins" {
+            // Debug: what level each pad we use is actually at, read back through the GPIO block.
+            let lvl = |port: IoxPort, pin: u8| if iox.get_gpio_pin_value(port, pin) == IoxValue::High { 1 } else { 0 };
+            let fifo = bio.as_ref().map(|b| b.lock().unwrap().link_backlog()).unwrap_or(0);
+            let reply = format!(
+                "PIGGY pins PB1={} PB2={} PB3={} PB4={} PB5={} PB12={} link_backlog={}",
+                lvl(IoxPort::PB, 1), lvl(IoxPort::PB, 2), lvl(IoxPort::PB, 3), lvl(IoxPort::PB, 4), lvl(IoxPort::PB, 5), lvl(IoxPort::PB, 12), fifo
+            );
+            emit(&usb, &reply);
+            continue;
+        }
         if line == "piggy selftest" {
             let Some(b) = &bio else {
                 emit(&usb, "PIGGY selftest failed (BIO not in use)");

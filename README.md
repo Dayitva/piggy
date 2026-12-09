@@ -28,7 +28,7 @@ beeps), or **pledge** to match the next N coins with their own money.
 | Part of the Baochip-1x | What it does here |
 | --- | --- |
 | BIO core A | Latches the coin pulse in hardware, so a contact of any length is caught. `piggy selftest` proves it catches a ~93 microsecond pulse. |
-| BIO core B | Generates the 2.7 kHz tone, and fires the self-test pulse at the coin pin. |
+| BIO core B | A serial transmitter: repeats every signed message on one pin for a radio board (an ESP32), and fires the self-test pulse at the coin pin. |
 | TRNG | Generates the device key on first boot. |
 | RRAM data slots | Hold the key, the contract the pig is bound to, the coin count and pin settings. |
 | One-way counters | The bootloader autostart flag. Optionally the coin count, so it can never be rolled back (off by default). |
@@ -92,6 +92,7 @@ For Base Sepolia, copy `app/.env.example` to `app/.env`, fill it in, and use the
 | `firmware/piggybank` | The firmware (Rust, Xous) |
 | `contracts` | `PiggyBank.sol`, its tests, the mainnet swap adapter, test stand-ins |
 | `app` | Relay, live page, software stand-in for the chip, tests |
+| `esp32` | Firmware for the ESP32 radio board that listens to the Dabao |
 
 ## Notes
 
