@@ -137,5 +137,19 @@ const left = await owner.pub.readContract({ address: bank, abi: piggyAbi, functi
 check("a used-up pledge is removed", left.length === 0);
 check("the contract never holds money", (await usdcBal(bank)) === 0n);
 
+// ---- a sponsor-only pig: the owner pays nothing per coin
+await sendAs(owner as never, { address: bank, abi: piggyAbi, functionName: "configure", args: [id.addr, nvda, 0n, 1000, 100] } as never);
+const ownerBefore = await usdcBal(owner.account.address);
+let n1 = settled.length;
+dev.drop();
+await until(() => settled.length > n1);
+check("with no sponsor a coin is counted but nothing is bought", settled[settled.length - 1].usdcIn === 0n && settled[settled.length - 1].stockOut === 0n);
+await sendAs(friend, { address: bank, abi: piggyAbi, functionName: "pledge", args: [id.addr, parseUnits("2", 6), 1] } as never);
+n1 = settled.length;
+dev.drop();
+await until(() => settled.length > n1);
+check("a sponsor's pledge alone buys the stock", settled[settled.length - 1].usdcIn === parseUnits("2", 6) && settled[settled.length - 1].stockOut > 0n);
+check("the owner of a sponsor-only pig spends nothing", (await usdcBal(owner.account.address)) === ownerBefore);
+
 console.log(`\n${passed} checks passed`);
 process.exit(0);

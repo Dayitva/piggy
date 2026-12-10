@@ -225,8 +225,6 @@ contract PiggyBankTest is Test {
         _adopt(owner, 0);
         vm.startPrank(owner);
         vm.expectRevert(PiggyBank.InvalidConfig.selector);
-        bank.configure(device, address(nvda), 0, 10, 100);
-        vm.expectRevert(PiggyBank.InvalidConfig.selector);
         bank.configure(device, address(nvda), PER_COIN, 0, 100);
         vm.expectRevert(PiggyBank.InvalidConfig.selector);
         bank.configure(device, address(nvda), PER_COIN, 10, 1001);
@@ -290,6 +288,55 @@ contract PiggyBankTest is Test {
         assertEq(usdc.balanceOf(friend), 45e6);
         assertEq(usdc.balanceOf(owner), 1_000e6); // owner paid nothing
         assertEq(bank.piggy(device).settled, 0); // not a coin
+    }
+
+    function _sponsorOnly() internal {
+        _adopt(owner, 0);
+        vm.prank(owner);
+        bank.configure(device, address(nvda), 0, 10, 100); // the owner pays nothing per coin
+        vm.prank(owner);
+        usdc.approve(address(bank), 0); // and has approved nothing
+    }
+
+    function test_sponsorOnlyPigBuysWithSponsorMoneyAlone() public {
+        _sponsorOnly();
+        _fund(friend, 50e6);
+        vm.prank(friend);
+        bank.pledge(device, 2e6, 3);
+        (uint64 coins, uint256 out) = bank.settle(device, 2, _coins(2));
+        assertEq(coins, 2);
+        assertEq(out, 0.02e8); // $4 at $200, all from the sponsor
+        assertEq(nvda.balanceOf(owner), 0.02e8);
+        assertEq(usdc.balanceOf(owner), 1_000e6); // the saver spent nothing
+        assertEq(usdc.balanceOf(friend), 46e6);
+        assertEq(usdc.balanceOf(address(bank)), 0);
+    }
+
+    function test_sponsorOnlyCoinWithNoSponsorIsCountedNotBought() public {
+        _sponsorOnly();
+        (uint64 coins, uint256 out) = bank.settle(device, 3, _coins(3));
+        assertEq(coins, 3);
+        assertEq(out, 0);
+        assertEq(bank.piggy(device).settled, 3);
+        assertEq(nvda.balanceOf(owner), 0);
+        // a pledge made afterwards pays for the next coin only, not the three already dropped
+        _fund(friend, 50e6);
+        vm.prank(friend);
+        bank.pledge(device, 1e6, 5);
+        bank.settle(device, 4, _coins(4));
+        assertEq(usdc.balanceOf(friend), 49e6);
+        assertEq(bank.pledges(device)[0].coinsLeft, 4);
+    }
+
+    function test_sponsorOnlyPledgeCoversOnlyItsCoins() public {
+        _sponsorOnly();
+        _fund(friend, 50e6);
+        vm.prank(friend);
+        bank.pledge(device, 1e6, 1); // one coin only
+        (uint64 coins, uint256 out) = bank.settle(device, 3, _coins(3));
+        assertEq(coins, 3);
+        assertEq(out, 0.005e8); // $1 at $200: one of the three coins was sponsored
+        assertEq(usdc.balanceOf(friend), 49e6);
     }
 
     function test_feedStockLetsTheGiverChoose() public {

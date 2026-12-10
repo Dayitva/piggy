@@ -161,6 +161,7 @@ void postPending() {
     if (total > settledTotal) settledTotal = total;
     xSemaphoreGive(lock);
     if (reply.indexOf("\"already\":true") >= 0) lastResult = "already bought"; // someone else relayed it first
+    else if (reply.indexOf("\"bought\":false") >= 0) { lastResult = "counted, no sponsor is paying"; ui(UI_REFUSED); }
     else { lastResult = "bought"; ui(UI_BOUGHT); }
   } else if (code == 200 && reply.indexOf("\"ok\":false") >= 0) {
     // The chain said no (out of budget, paused...). The coin stays owed; ask again later.

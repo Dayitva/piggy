@@ -252,7 +252,8 @@ if (!watchOnly) await relay(t, relayerKey(), {
     if (isNew) send({ type: "coin", total: Number(total), sig });
   },
   onSettled: async (s) => {
-    t.send("piggy light green");
+    // counted but nobody paid (a sponsor-only pig with no pledge) is not a purchase
+    t.send(s.usdcIn > 0n ? "piggy light green" : "piggy light red");
     const seen = coinSeenAt.get(s.settledTotal.toString());
     const ms = seen ? Date.now() - seen : null;
     const state = await snapshot();
@@ -410,7 +411,8 @@ async function ownerConfigure(body: Record<string, unknown>) {
   const p = await asOwner();
   const stock = dep.stocks[String(body.ticker)] as Address | undefined;
   if (!stock) throw new Error("unknown stock");
-  const per = toUsdc(amount(body.usdPerCoin, 0.01, 100, "amount per coin"));
+  // zero is allowed: the owner pays nothing and sponsors' pledges fund every coin
+  const per = toUsdc(amount(body.usdPerCoin, 0, 100, "amount per coin"));
   // an empty daily limit means none
   const noLimit = body.maxCoinsPerDay === null || body.maxCoinsPerDay === undefined || body.maxCoinsPerDay === "";
   const max = noLimit ? NO_DAILY_LIMIT : Math.round(amount(body.maxCoinsPerDay, 1, 100000, "daily limit"));

@@ -438,7 +438,12 @@ function render(s, bump) {
     banner.className = "banner show"; banner.textContent = "The owner has paused this piggy bank. Coins are counted but not spent.";
   } else banner.className = "banner";
 
-  $("eyebrow").innerHTML = s.adopted ? `Every coin buys ${usd(s.usdPerCoin)} of <i>${s.company}</i>` : "&nbsp;";
+  // A pig whose owner pays nothing per coin runs on sponsors' pledges alone.
+  const sponsorOnly = s.adopted && !s.usdPerCoin;
+  const sponsoredCoins = s.pledges.reduce((m, p) => Math.max(m, p.coinsLeft), 0);
+  $("eyebrow").innerHTML = !s.adopted ? "&nbsp;"
+    : sponsorOnly ? `Sponsors buy <i>${s.company}</i> for every coin`
+    : `Every coin buys ${usd(s.usdPerCoin)} of <i>${s.company}</i>`;
   $("tag-text").textContent = s.symbol ?? "—";
   const n = $("count");
   if (n.textContent !== String(s.coinsCounted)) {
@@ -454,17 +459,21 @@ function render(s, bump) {
   $("others").textContent = s.others?.length ? "also " + s.others.map((o) => `${Number(o.amount).toFixed(4)} ${o.symbol}`).join(", ") : "";
   // With a daily limit: coins used today. Without one: the budget that is left.
   const coinsLeft = s.usdPerCoin ? Math.floor(s.budgetLeft / s.usdPerCoin + 1e-9) : 0;
-  $("limittitle").textContent = s.dailyLimit ? "Today's limit" : "Budget left";
-  $("today").textContent = s.dailyLimit ? s.coinsToday : usd(s.budgetLeft);
+  $("limittitle").textContent = s.dailyLimit ? "Today's limit" : sponsorOnly ? "Sponsored coins left" : "Budget left";
+  $("today").textContent = s.dailyLimit ? s.coinsToday : sponsorOnly ? sponsoredCoins : usd(s.budgetLeft);
   $("cap").textContent = s.dailyLimit ? "of " + s.maxCoinsPerDay : "";
   $("capbarbox").hidden = !s.dailyLimit;
   $("capbar").style.width = (s.dailyLimit ? Math.min(100, (s.coinsToday / s.maxCoinsPerDay) * 100) : 0) + "%";
   $("budgetsub").hidden = s.dailyLimit;
-  $("budgetsub").textContent = `enough for ${coinsLeft} more coin${coinsLeft === 1 ? "" : "s"}`;
-  $("rule").textContent = s.adopted
-    ? `Buys ${usd(s.usdPerCoin)} of ${s.symbol} per coin` + (s.dailyLimit ? `, at most ${s.maxCoinsPerDay} coins a day` : "") +
-      `, until its budget of ${usd(s.budgetLeft)} runs out. Stock goes straight to the owner.`
-    : "Not set up yet.";
+  $("budgetsub").textContent = sponsorOnly
+    ? (sponsoredCoins ? "paid for by sponsors' pledges" : "no sponsor yet: coins are counted, nothing is bought")
+    : `enough for ${coinsLeft} more coin${coinsLeft === 1 ? "" : "s"}`;
+  $("rule").textContent = !s.adopted ? "Not set up yet."
+    : sponsorOnly
+      ? `The owner pays nothing. Each coin dropped in is proof for the sponsors, whose pledges buy ${s.symbol}` +
+        (s.dailyLimit ? `, at most ${s.maxCoinsPerDay} coins a day` : "") + `. Stock goes straight to the owner.`
+      : `Buys ${usd(s.usdPerCoin)} of ${s.symbol} per coin` + (s.dailyLimit ? `, at most ${s.maxCoinsPerDay} coins a day` : "") +
+        `, until its budget of ${usd(s.budgetLeft)} runs out. Stock goes straight to the owner.`;
   $("dev").textContent = s.device;
   $("owner").textContent = s.adopted ? s.owner : "—";
   renderFriends(s);
@@ -498,7 +507,8 @@ function renderFriends(s) {
     gs.innerHTML = s.stocks.map((x) => `<option value="${esc(x.ticker)}">${esc(x.name)}</option>`).join("");
     gs.value = s.ticker; // start on the pig's own stock
   }
-  $("pledgeform").hidden = !!s.hosted && !window.ethereum; // pledging needs a real wallet
+  // pledging needs a wallet, except on the public test page where play money will do
+  $("pledgeform").hidden = !!s.hosted && !window.ethereum && !s.guest;
   $("fgrid").style.gridTemplateColumns = $("pledgeform").hidden ? "1fr" : "";
   const fm = $("feedmsg");
   if (!fm.dataset.busy && !fm.classList.contains("bad") && !fm.dataset.done) {
@@ -512,7 +522,8 @@ function renderFriends(s) {
       (s.ownerMode ? `<button type="button" class="x" data-sponsor="${esc(p.sponsor)}">turn away</button>` : "") + `</span>`)
     .join("");
   const extra = s.pledges.reduce((sum, p) => sum + p.usdPerCoin, 0);
-  $("matchline").innerHTML = extra ? `Friends add <b>${usd(extra)}</b> to the next coin.` : "";
+  $("matchline").innerHTML = extra ? `${s.usdPerCoin ? "Friends add" : "Sponsors pay"} <b>${usd(extra)}</b> ${s.usdPerCoin ? "to" : "for"} the next coin.`
+    : s.adopted && !s.usdPerCoin ? "No sponsor yet. Pledge below to back this pig." : "";
   updatePledgeMsg();
 }
 
@@ -527,7 +538,7 @@ function addReceipt(r, fresh) {
   const label = gift ? "gift" : r.coins === 1 ? `#${r.settledTotal}` : `#${from}–${r.settledTotal}`;
   const more = gift
     ? `from ${who(r)}${r.note ? ` · “${esc(r.note)}”` : ""}`
-    : r.matches?.length ? `includes ${matchText(r.matches)}` : "";
+    : !Number(r.usd) ? "counted, no sponsor" : r.matches?.length ? `includes ${matchText(r.matches)}` : "";
   row.innerHTML = `<span class="n">${label}</span><span class="usd">${usd(r.usd)}</span>` +
     `<span class="got">+${Number(r.stock).toFixed(8)} ${esc(r.symbol ?? state?.symbol ?? "")}</span>` +
     (state?.explorer
@@ -608,7 +619,12 @@ function finishRun(ev) {
   pending = null;
   render({ ...ev.state, coinsCounted: Math.max(ev.state.coinsCounted, state?.coinsCounted ?? 0) }, false);
   setStep(0, "done"); setStep(1, "done"); setStep(2, "done");
-  if (ev.type === "settled") {
+  if (ev.type === "settled" && !Number(ev.usd)) {
+    // counted, but nobody is paying for coins right now
+    setStep(3, "fail");
+    $("d4").textContent = "Counted. No sponsor is paying right now, so nothing was bought.";
+    addReceipt(ev, true);
+  } else if (ev.type === "settled") {
     setStep(3, "done");
     $("d4").innerHTML = `Bought <b>${Number(ev.stock).toFixed(8)} ${state.symbol}</b> for ${usd(ev.usd)}` +
       (ev.matches?.length ? `<br>includes ${matchText(ev.matches)}` : ev.ms != null ? `<br>${ev.ms} ms after the chip signed` : "");
@@ -694,7 +710,8 @@ document.querySelectorAll("#feedamt .chip").forEach((b) => (b.onclick = () => {
 function updatePledgeMsg() {
   const el = $("pledgemsg");
   if (el.classList.contains("bad") || el.dataset.busy) return;
-  el.textContent = `Up to ${usd($("per").value * $("pcoins").value)} in total, paid only when a real coin drops.`;
+  el.textContent = `Up to ${usd($("per").value * $("pcoins").value)} in total, paid only when a real coin drops.` +
+    (state && isGuest(state) ? " Play money, no wallet needed." : "");
 }
 $("per").onchange = $("pcoins").onchange = () => { $("pledgemsg").classList.remove("bad"); updatePledgeMsg(); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -732,11 +749,11 @@ async function submit(kind, body, btn, msg, working, done) {
   try {
     // Three ways to pay: play money through the relay (public test page, no wallet needed),
     // a browser wallet, or the local chain's stand-in wallets.
-    const guest = kind === "feed" && isGuest(state);
+    const guest = isGuest(state);
     const wallet = !guest && useWallet(state);
     if (wallet && !account) await connect();
     const r = guest
-      ? await post("/api/guest", { ...body, pig: pigParam, name: $("guestname").value })
+      ? await post("/api/guest", { ...body, kind, pig: pigParam, name: $("guestname").value })
       : wallet
         ? await post(state.hosted ? "/api/tx" : "/api/tx/" + kind, { ...body, kind, pig: pigParam, from: account })
         : await post("/api/local/" + kind, { ...body, who: $("who").value });

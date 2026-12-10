@@ -45,6 +45,10 @@ export function relayer() {
   return { account, wallet: createWalletClient({ chain, transport: http(), account }) };
 }
 
+export function relayerAddress() {
+  try { return relayer().account.address; } catch { return null; }
+}
+
 export const usd = (v) => Number(formatUnits(v, 6));
 export const shares = (v) => formatUnits(v, 8);
 export const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -120,7 +124,11 @@ export async function readPig(device) {
     coinsToday: p.day === today ? p.coinsToday : 0,
     coinsCounted: Number(p.settled), coinsPaid: Number(p.settled), paused: p.paused,
     holding: shares(holding), holdingIsWallet: true, others, priceUsd: usd(price),
-    pledges: pledgeList.map((pl) => ({ sponsor: pl.sponsor, name: null, usdPerCoin: usd(pl.usdcPerCoin), coinsLeft: pl.coinsLeft })),
+    // pledges made with play money through the relay all come from the relay's address
+    pledges: pledgeList.map((pl) => ({
+      sponsor: pl.sponsor, name: same(pl.sponsor, relayerAddress()) ? "Play-money sponsors" : null,
+      usdPerCoin: usd(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,
+    })),
     friends: [], stocks: dep.stocks.map((s) => ({ ticker: s.ticker, name: s.name })),
   };
 }

@@ -18,6 +18,10 @@ import {IStockSwap} from "./interfaces/IStockSwap.sol";
 /// dropped while the piggy was offline, lost messages do not matter, and replay is impossible
 /// because the settled count only moves forward.
 ///
+/// Who pays is up to the owner. They can pay a price per coin themselves, or set it to zero and
+/// let sponsors' pledges pay: then the person at the slot spends nothing, and the device's
+/// signature is the sponsor's proof that a real coin went in.
+///
 /// Custody model
 /// - The owner never deposits. They approve USDC to this contract and set a price per coin and
 ///   a daily coin cap. The most a stolen or faulty device can spend is cap × price per day.
@@ -218,10 +222,13 @@ contract PiggyBank is ReentrancyGuard {
         p.coinsToday += uint32(coins);
 
         address stock = p.stock;
+        // The owner's own share may be zero: a pig can run purely on what sponsors pledge.
         uint256 usdcIn = uint256(coins) * p.usdcPerCoin;
-        usdc.safeTransferFrom(owner, address(this), usdcIn);
+        if (usdcIn > 0) usdc.safeTransferFrom(owner, address(this), usdcIn);
         usdcIn += _collectMatches(device, coins);
-        stockOut = _buy(stock, usdcIn, p.maxSlippageBps, owner);
+        // With no money from anyone the coins are still counted, so a pledge made later pays
+        // only for coins dropped after it, never for a backlog.
+        if (usdcIn > 0) stockOut = _buy(stock, usdcIn, p.maxSlippageBps, owner);
 
         emit CoinsSettled(device, owner, stock, coins, p.settled, usdcIn, stockOut);
     }
@@ -325,7 +332,7 @@ contract PiggyBank is ReentrancyGuard {
         uint16 maxSlippageBps
     ) internal {
         if (stock == address(0) || stock == address(usdc)) revert InvalidConfig();
-        if (usdcPerCoin == 0 || maxCoinsPerDay == 0 || maxSlippageBps > MAX_SLIPPAGE_BPS) revert InvalidConfig();
+        if (maxCoinsPerDay == 0 || maxSlippageBps > MAX_SLIPPAGE_BPS) revert InvalidConfig();
         if (swap.priceOf(stock) == 0) revert NoPrice();
         p.stock = stock;
         p.usdcPerCoin = usdcPerCoin;

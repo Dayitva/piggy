@@ -44,7 +44,9 @@ async function main() {
     });
     console.log(`piggy bank ${r.device} now belongs to ${r.owner}`);
     const limit = args.includes("--max-per-day") ? `up to ${opt("max-per-day", "20")} coins a day` : "no daily limit";
-    console.log(`each coin buys $${formatUnits(r.perCoin, USDC_DECIMALS)} of ${opt("stock", "NVDA")}, ${limit}`);
+    console.log(r.perCoin === 0n
+      ? `sponsors only: the owner pays nothing, pledges buy ${opt("stock", "NVDA")} for each coin, ${limit}`
+      : `each coin buys $${formatUnits(r.perCoin, USDC_DECIMALS)} of ${opt("stock", "NVDA")}, ${limit}`);
     console.log(`budget: $${formatUnits(r.allowance, USDC_DECIMALS)} (the most this pig can ever spend until you raise it)`);
     await t.close();
   } else if (cmd === "status") {

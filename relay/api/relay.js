@@ -41,6 +41,8 @@ export async function relay(body) {
   const a = logs.find((l) => l.transactionHash === hash)?.args;
   return {
     ok: true, hash,
+    // false when the coins were counted but nobody paid (a sponsor-only pig with no pledge)
+    bought: a ? a.usdcIn > 0n : true,
     coins: a ? Number(a.coins) : null,
     usd: a ? formatUnits(a.usdcIn, 6) : null,
     settledTotal: a ? Number(a.settledTotal) : Number(total),
