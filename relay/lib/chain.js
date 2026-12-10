@@ -127,7 +127,7 @@ export async function readPig(device) {
     device, sim: false, local: false, linkUp: false, watchOnly: true, hosted: true, ownerMode: false,
     // test networks: gifts can be paid with play money by the relay, so no wallet is needed
     guest: /sepolia|test/i.test(dep.chainName),
-    adopted, chain: dep.chainName, explorer: dep.explorer, owner: p.owner,
+    adopted, chain: dep.chainName, explorer: dep.explorer, owner: p.owner, contract: dep.bank,
     ticker: info?.ticker ?? null, symbol: info?.symbol ?? null, company: info?.name ?? null, color: info?.color ?? "#d9a441",
     usdPerCoin: usd(p.usdcPerCoin), maxCoinsPerDay: p.maxCoinsPerDay, dailyLimit: p.maxCoinsPerDay < NO_DAILY_LIMIT,
     budgetLeft: usd(allowance < balance ? allowance : balance),

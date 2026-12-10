@@ -198,6 +198,7 @@ async function snapshot() {
     chain: chainName(),
     explorer: explorer(),
     owner: p.owner,
+    contract: bank,
     // This machine holds the owner's key, so the page may offer the owner's controls.
     ownerMode: adopted && same(p.owner, owner.account.address),
     ticker: ticker ?? null,

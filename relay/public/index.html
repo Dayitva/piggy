@@ -95,12 +95,12 @@
   .mix { display: flex; gap: 2px; height: 10px; border-radius: 999px; overflow: hidden; margin: 12px 0 4px; background: var(--paper-2); }
   .mix i { display: block; min-width: 4px; }
   .holds { display: grid; gap: 0; margin-top: 4px; }
-  .hold { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 76px; align-items: baseline; column-gap: 10px; padding: 7px 0; border-top: 1px dashed var(--paper-2); font-family: var(--mono); font-size: 13px; }
+  .hold { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 64px; align-items: baseline; column-gap: 8px; padding: 7px 0; border-top: 1px dashed var(--paper-2); font-family: var(--mono); font-size: 13px; }
   .hold:first-child { border-top: 0; }
   .hold .sw { width: 10px; height: 10px; border-radius: 50%; align-self: center; box-shadow: 0 0 0 1px rgba(29,26,22,.25); }
-  .hold .hn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hold .hn { min-width: 0; display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
   .hold .hn b { font-weight: 700; }
-  .hold .hn em { font-style: normal; color: var(--muted); font-size: 10.5px; margin-left: 6px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; }
+  .hold .hn em { font-style: normal; color: var(--muted); font-size: 10.5px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; flex: none; }
   .hold .ha { color: var(--muted); font-variant-numeric: tabular-nums; }
   .hold .hv { text-align: right; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
   .sub { font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-top: 6px; }
@@ -205,7 +205,10 @@
   .side h3 { margin: 0 0 8px; font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .side p { margin: 0 0 14px; font-size: 16px; line-height: 1.45; }
   .side .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.6; }
-  .notice { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+  .ids { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 22px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .ids a { color: var(--ink); text-decoration-color: var(--line); text-underline-offset: 3px; }
+  .ids a:hover { text-decoration-color: var(--ink); }
+  .notice { margin-top: 10px; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
   .banner { display: none; margin-top: 16px; background: #fff3c9; border: 1px solid #e5cf86; border-radius: 12px; padding: 11px 15px; font-size: 15px; }
   .banner.show { display: block; }
   .banner code { font-family: var(--mono); font-size: 13px; }
@@ -370,7 +373,6 @@
     <div class="side">
       <h3>This piggy bank</h3>
       <p id="rule">—</p>
-      <div class="mono">chip <span id="dev">—</span><br>owner <span id="owner">—</span></div>
       <form class="owner" id="ownerform" hidden>
         <h3>Owner settings</h3>
         <label>Buys <select id="ostock"></select></label>
@@ -383,6 +385,7 @@
     </div>
   </section>
 
+  <div class="ids" id="ids"></div>
   <div class="notice" id="notice">Tokenized stocks give price exposure only. They carry no voting or other shareholder rights. Coinbase's tokenized stocks are only available to people in eligible countries outside the United States.</div>
 </div>
 
@@ -495,8 +498,12 @@ function render(s, bump) {
         (s.dailyLimit ? `, at most ${s.maxCoinsPerDay} coins a day` : "") + `. Stock goes straight to the owner.`
       : `Buys ${usd(s.usdPerCoin)} of ${s.symbol} per coin` + (s.dailyLimit ? `, at most ${s.maxCoinsPerDay} coins a day` : "") +
         `, until its budget of ${usd(s.budgetLeft)} runs out. Stock goes straight to the owner.`;
-  $("dev").textContent = s.device;
-  $("owner").textContent = s.adopted ? s.owner : "—";
+  // Who is who, for anyone who wants to check: short, at the very bottom, linked where possible.
+  const addr = (label, a) => !a ? "" : `<span>${label} ` + (s.explorer
+    ? `<a href="${s.explorer}/address/${a}" target="_blank" rel="noopener" title="${a}">${short(a)}</a>`
+    : `<span title="${a}">${short(a)}</span>`) + `</span>`;
+  $("ids").innerHTML = [addr("Owner", s.adopted ? s.owner : null), addr("Contract", s.contract),
+    `<span>Chip <span title="${s.device}">${short(s.device)}</span></span>`].filter(Boolean).join("");
   renderFriends(s);
   $("notice").textContent =
     "Tokenized stocks give price exposure only. They carry no voting or other shareholder rights. " +
