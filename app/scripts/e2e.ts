@@ -113,12 +113,21 @@ check("the gift costs the friend $9", (await usdcBal(friend.account.address)) ==
 const fed = await owner.pub.getContractEvents({ address: bank, abi: piggyAbi, eventName: "Fed", args: { device: id.addr }, fromBlock: 0n });
 check("the gift carries its note", fed.length === 1 && fed[0].args.note === "from the test");
 
+// a giver can choose a different stock from the one the pig buys
+const aapl = dep.stocks.AAPL as Address;
+const aaplOf = () => owner.pub.readContract({ address: aapl, abi: erc20Abi, functionName: "balanceOf", args: [owner.account.address] });
+const aapl0 = await aaplOf();
+await sendAs(friend, { address: bank, abi: piggyAbi, functionName: "feedStock", args: [id.addr, aapl, parseUnits("2.7", 6), "apple for you"] } as never);
+check("a gift can buy a stock the giver chose", (await aaplOf()) - aapl0 === 1_000_000n); // $2.70 at $270
+const p3 = await owner.pub.readContract({ address: bank, abi: piggyAbi, functionName: "piggy", args: [id.addr] });
+check("the pig's own stock is unchanged by that gift", p3.stock.toLowerCase() === nvda.toLowerCase());
+
 await sendAs(friend, { address: bank, abi: piggyAbi, functionName: "pledge", args: [id.addr, parseUnits("2", 6), 2] } as never);
 const n0 = settled.length;
 dev.drop();
 await until(() => settled.length > n0);
 check("a pledge adds the sponsor's money to the coin", settled[settled.length - 1].usdcIn === parseUnits("3", 6));
-check("the sponsor paid $2", (await usdcBal(friend.account.address)) === parseUnits("39", 6));
+check("the sponsor paid $2", (await usdcBal(friend.account.address)) === parseUnits("36.3", 6));
 dev.drop();
 await until(() => settled.length > n0 + 1);
 dev.drop();

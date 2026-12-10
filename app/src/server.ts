@@ -164,6 +164,14 @@ async function snapshot() {
   const holding =
     of("CoinsSettled").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n) +
     of("Fed").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n);
+  // Gifts can be in any stock, so list what it has received besides its own.
+  const otherSums = new Map<string, bigint>();
+  for (const l of [...of("CoinsSettled"), ...of("Fed")]) {
+    if (same(l.args.stock, p.stock)) continue;
+    const key = l.args.stock!.toLowerCase();
+    otherSums.set(key, (otherSums.get(key) ?? 0n) + l.args.stockOut!);
+  }
+  const others = [...otherSums].map(([addr, sum]) => ({ symbol: symbolOf(addr), amount: stockOf(sum) }));
   const today = block.timestamp / 86_400n;
   return {
     device,
@@ -191,6 +199,7 @@ async function snapshot() {
     coinsPaid: Number(p.settled),
     paused: p.paused,
     holding: stockOf(holding),
+    others,
     priceUsd: usdcOf(price),
     pledges: pledgeList.map((pl) => ({
       sponsor: pl.sponsor, name: nameOf(pl.sponsor), usdPerCoin: usdcOf(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,
@@ -200,12 +209,24 @@ async function snapshot() {
   };
 }
 
+// Which stock an address is, and how a giver's chosen ticker maps to one.
+const symbolOf = (addr?: string) => {
+  const t = Object.entries(dep.stocks).find(([, a]) => same(a, addr))?.[0] as Ticker | undefined;
+  return (t && stockByTicker(t)?.symbol) ?? "stock";
+};
+function giftStock(ticker: unknown): Address | null {
+  if (ticker === undefined || ticker === null || ticker === "") return null; // the pig's own stock
+  const addr = dep.stocks[String(ticker)] as Address | undefined;
+  if (!addr) throw new Error("unknown stock");
+  return addr;
+}
+
 const matchesFor = (hash: Hex) =>
   of("Matched").filter((l) => l.transactionHash === hash)
     .map((l) => ({ sponsor: l.args.sponsor!, name: nameOf(l.args.sponsor!), usd: usdcOf(l.args.usdcIn!) }));
 const fedRow = (l: LogOf<"Fed">) => ({
   kind: "fed" as const, from: l.args.from!, name: nameOf(l.args.from!), usd: usdcOf(l.args.usdcIn!),
-  stock: stockOf(l.args.stockOut!), note: l.args.note ?? "", hash: l.transactionHash,
+  stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock), note: l.args.note ?? "", hash: l.transactionHash,
 });
 
 async function history() {
@@ -218,8 +239,8 @@ async function history() {
         ? fedRow(l)
         : {
             kind: "coins" as const, coins: Number(l.args.coins), settledTotal: Number(l.args.settledTotal),
-            usd: usdcOf(l.args.usdcIn!), stock: stockOf(l.args.stockOut!), hash: l.transactionHash,
-            matches: matchesFor(l.transactionHash),
+            usd: usdcOf(l.args.usdcIn!), stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock),
+            hash: l.transactionHash, matches: matchesFor(l.transactionHash),
           });
 }
 
@@ -262,7 +283,8 @@ setInterval(async () => {
       // The pig settled these itself. Show the coin going in, then the purchase.
       const row = {
         coins: Number(l.args.coins), settledTotal: Number(l.args.settledTotal), usd: usdcOf(l.args.usdcIn!),
-        stock: stockOf(l.args.stockOut!), hash: l.transactionHash, matches: matchesFor(l.transactionHash),
+        stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock), hash: l.transactionHash,
+        matches: matchesFor(l.transactionHash),
       };
       send({ type: "coin", total: row.settledTotal, sig: null });
       const st = (state ??= await snapshot());
@@ -333,9 +355,12 @@ async function walletSteps(from: unknown, need: bigint, action: { label: string;
 function feedTx(body: Record<string, unknown>) {
   const usd = toUsdc(amount(body.usd, 0.01, 1000, "amount"));
   const note = String(body.note ?? "").slice(0, 120);
+  const stock = giftStock(body.ticker);
   return walletSteps(body.from, usd, {
     label: "Feed the pig",
-    data: encodeFunctionData({ abi: piggyAbi, functionName: "feed", args: [device, usd, note] }),
+    data: stock
+      ? encodeFunctionData({ abi: piggyAbi, functionName: "feedStock", args: [device, stock, usd, note] })
+      : encodeFunctionData({ abi: piggyAbi, functionName: "feed", args: [device, usd, note] }),
   });
 }
 function pledgeTx(body: Record<string, unknown>) {
@@ -361,8 +386,12 @@ async function friendClient(who: unknown, needUsdc: bigint) {
 }
 async function localFeed(body: Record<string, unknown>) {
   const usd = toUsdc(amount(body.usd, 0.01, 1000, "amount"));
+  const stock = giftStock(body.ticker);
+  const note = String(body.note ?? "").slice(0, 120);
   const f = await friendClient(body.who, usd);
-  await wait(await f.wallet.writeContract({ address: bank, abi: piggyAbi, functionName: "feed", args: [device, usd, String(body.note ?? "").slice(0, 120)] }));
+  await wait(stock
+    ? await f.wallet.writeContract({ address: bank, abi: piggyAbi, functionName: "feedStock", args: [device, stock, usd, note] })
+    : await f.wallet.writeContract({ address: bank, abi: piggyAbi, functionName: "feed", args: [device, usd, note] }));
 }
 async function localPledge(body: Record<string, unknown>) {
   const per = toUsdc(amount(body.usdPerCoin, 0.01, 100, "amount per coin"));

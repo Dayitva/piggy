@@ -12,6 +12,7 @@ export const piggyAbi = parseAbi([
   "function settle(address device, uint64 total, bytes sig) returns (uint64 coins, uint256 stockOut)",
   "struct Pledge { address sponsor; uint96 usdcPerCoin; uint32 coinsLeft; }",
   "function feed(address device, uint256 usdcAmount, string note) returns (uint256 stockOut)",
+  "function feedStock(address device, address stock, uint256 usdcAmount, string note) returns (uint256 stockOut)",
   "function pledge(address device, uint96 usdcPerCoin, uint32 coins)",
   "function removePledge(address device, address sponsor)",
   "function pledges(address device) view returns (Pledge[])",

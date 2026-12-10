@@ -21,7 +21,8 @@ Signing a running total, rather than one message per coin, means one signature s
 coin dropped while the pig was offline, lost messages do not matter, and replay is impossible.
 
 Friends can join in: anyone can **feed** a pig (pay for stock for its owner; the physical pig
-beeps), or **pledge** to match the next N coins with their own money.
+beeps), or **pledge** to match the next N coins with their own money. A giver can pick which
+stock their gift buys; coins always buy the stock the owner chose.
 
 A pig has a public page, for example https://piggy-relay.vercel.app. On the test network a
 visitor can feed it with play money from any phone, with no wallet, and the pig on the desk
@@ -49,7 +50,7 @@ Signing is done in software; the chip's public-key accelerator is not used.
 - It runs with no computer in the loop. With both boards on a phone charger, a coin goes
   Dabao, ESP32 over Wi-Fi, hosted relay, Base Sepolia, and the green light comes on.
 - When the relay was down, the pig kept the coins and bought them all once it came back.
-- The contract has 27 tests, the relay and page have 22 end-to-end checks and 20 browser checks.
+- The contract has 29 tests, the relay and page have 24 end-to-end checks and 24 browser checks.
 - Wiring is solderless (pins pushed through the board's holes), which has come loose more than
   once. The link carries checksums and repeats so a bad connection loses no coins, but a loose
   wire still stops the pig until it is reseated.
@@ -78,9 +79,9 @@ Press space on the page to drop a coin.
 ## Tests
 
 ```sh
-cd contracts && forge test                 # 27 contract tests
-cd app && npm run e2e                      # 22 end-to-end checks (needs `npm run chain`)
-cd app && npm run test:ui                  # 20 browser checks (see app/scripts/ui-test.mjs)
+cd contracts && forge test                 # 29 contract tests
+cd app && npm run e2e                      # 24 end-to-end checks (needs `npm run chain`)
+cd app && npm run test:ui                  # 24 browser checks (see app/scripts/ui-test.mjs)
 # the swap adapter against real Base mainnet state (Foundry 1.9 or later):
 cd contracts && BASE_RPC_URL=https://mainnet.base.org forge test --hardfork base:Denim
 ```

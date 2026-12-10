@@ -1,9 +1,10 @@
 // Feed a pig with play money, no wallet needed. Test networks only: the "dollars" there are
 // stand-ins anyone can mint, so the relay mints some and pays the gift itself. The stock still
 // goes to the pig's owner, and the physical pig still oinks.
-//   POST /api/guest  {"pig":"0x..","usd":5,"name":"Asha","note":"happy birthday"}
+//   POST /api/guest  {"pig":"0x..","usd":5,"name":"Asha","note":"happy birthday","ticker":"AAPL"}
+//   ticker is optional: without it the gift buys the stock the pig is set to.
 import { parseUnits } from "viem";
-import { abi, dep, erc20, isAddress, pub, reason, relayer } from "../lib/chain.js";
+import { abi, dep, erc20, giftStock, isAddress, pub, reason, relayer } from "../lib/chain.js";
 
 const lastGift = new Map(); // pig -> time of the last guest gift served by this instance
 const clean = (v, max) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
@@ -15,6 +16,8 @@ export default async function handler(req, res) {
     const body = typeof req.body === "string" ? JSON.parse(req.body || "{}") : req.body ?? {};
     const device = body.pig || dep.defaultPig;
     if (!isAddress(device)) return res.status(400).json({ ok: false, reason: "which pig?" });
+    let stock;
+    try { stock = giftStock(body.ticker); } catch { return res.status(400).json({ ok: false, reason: "unknown stock" }); }
     const usdAmount = Number(body.usd);
     if (![1, 5, 10, 25].includes(usdAmount)) return res.status(400).json({ ok: false, reason: "pick 1, 5, 10 or 25" });
     const key = device.toLowerCase();
@@ -35,7 +38,9 @@ export default async function handler(req, res) {
     if (allowance < amount) await wait(await wallet.writeContract({ address: dep.usdc, abi: erc20, functionName: "approve", args: [dep.bank, parseUnits("1000000", 6)] }));
     let request;
     try {
-      ({ request } = await pub.simulateContract({ address: dep.bank, abi, functionName: "feed", args: [device, amount, note], account }));
+      ({ request } = stock
+        ? await pub.simulateContract({ address: dep.bank, abi, functionName: "feedStock", args: [device, stock, amount, note], account })
+        : await pub.simulateContract({ address: dep.bank, abi, functionName: "feed", args: [device, amount, note], account }));
     } catch (e) {
       return res.status(200).json({ ok: false, reason: reason(e) });
     }

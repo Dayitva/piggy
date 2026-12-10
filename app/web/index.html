@@ -143,6 +143,12 @@
   }
   .chip[aria-pressed=true] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
   .chip:active { transform: none; }
+  .pick { font-size: 16px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pick select { font-size: 14px; font-weight: 700; }
+  .pick span { color: var(--muted); font-weight: 500; }
+  button.pill { box-shadow: none; font-weight: 500; cursor: pointer; }
+  button.pill:active { transform: none; }
+  button.pill[aria-pressed=false] { color: #a49a88; text-decoration: line-through; }
   .fcard .foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: auto; }
   .fcard .msg { font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .fcard .msg.bad { color: var(--warn); }
@@ -221,6 +227,7 @@
     <div class="pills">
       <span class="pill"><span class="dot" id="live"></span><span id="chip">connecting…</span></span>
       <span class="pill" id="chain">—</span>
+      <button class="pill" id="sound" aria-pressed="true">Sound on</button>
     </div>
   </header>
 
@@ -278,7 +285,6 @@
       </div>
       <div class="controls">
         <button id="drop">Drop a test coin</button>
-        <button class="quiet" id="sound" aria-pressed="false">Sound off</button>
         <span class="hint">or press space</span>
       </div>
     </div>
@@ -292,6 +298,7 @@
           <h3 id="holdtitle">Bought so far</h3>
           <div class="big"><span id="holding">0</span><small id="sym"></small></div>
           <div class="sub">worth <b id="worth">$0.00</b> at <span id="price">—</span> a share</div>
+          <div class="sub" id="others" hidden></div>
         </div>
         <div class="card">
           <h3 id="limittitle">Today's limit</h3>
@@ -326,6 +333,7 @@
           <button type="button" class="chip" data-usd="10" aria-pressed="false">$10</button>
           <button type="button" class="chip" data-usd="25" aria-pressed="false">$25</button>
         </div>
+        <label class="pick">Buys <select id="giftstock" aria-label="Which stock your gift buys"></select> <span>for the owner</span></label>
         <input type="text" id="guestname" maxlength="20" placeholder="Your name" aria-label="Your name" hidden>
         <input type="text" id="note" maxlength="100" placeholder="Add a note (optional)" aria-label="Note">
         <div class="foot"><button type="submit" id="feedbtn">Feed $5</button><span class="msg" id="feedmsg">Buys stock for the owner right away.</span></div>
@@ -379,10 +387,16 @@ let receipts = 0;
 let run = 0; // id of the coin currently shown in the pipeline
 
 // ---------- sound: a short coin clink, synthesized
-let audio = null, soundOn = false;
+// On by default. Browsers stay silent until the visitor has clicked or pressed a key once, so
+// the first interaction of any kind wakes the audio up.
+let audio = null, soundOn = true;
+try { soundOn = localStorage.getItem("piggy-sound") !== "off"; } catch { /* storage unavailable */ }
+const wakeAudio = () => { audio ??= new AudioContext(); if (audio.state === "suspended") audio.resume(); };
+addEventListener("pointerdown", wakeAudio);
+addEventListener("keydown", wakeAudio);
 function clink() {
-  if (!soundOn) return;
-  audio ??= new AudioContext();
+  // not before the visitor's first click or key press: the browser would only queue it up
+  if (!soundOn || !audio || audio.state !== "running") return;
   const t = audio.currentTime;
   [[2350, 0.22, 0.16], [3520, 0.16, 0.1], [5270, 0.09, 0.05]].forEach(([f, dur, vol]) => {
     const o = audio.createOscillator(), g = audio.createGain();
@@ -391,11 +405,16 @@ function clink() {
     o.connect(g).connect(audio.destination); o.start(t); o.stop(t + dur);
   });
 }
-$("sound").onclick = () => {
-  soundOn = !soundOn;
+function showSound() {
   $("sound").textContent = soundOn ? "Sound on" : "Sound off";
   $("sound").setAttribute("aria-pressed", soundOn);
-  if (soundOn) clink();
+}
+showSound();
+$("sound").onclick = () => {
+  soundOn = !soundOn;
+  try { localStorage.setItem("piggy-sound", soundOn ? "on" : "off"); } catch { /* storage unavailable */ }
+  showSound();
+  if (soundOn) { wakeAudio(); setTimeout(clink, 60); }
 };
 
 // ---------- rendering
@@ -431,6 +450,8 @@ function render(s, bump) {
   $("sym").textContent = s.symbol ?? "";
   $("worth").textContent = usd(Number(s.holding) * s.priceUsd);
   $("price").textContent = usd(s.priceUsd);
+  $("others").hidden = !s.others?.length;
+  $("others").textContent = s.others?.length ? "also " + s.others.map((o) => `${Number(o.amount).toFixed(4)} ${o.symbol}`).join(", ") : "";
   // With a daily limit: coins used today. Without one: the budget that is left.
   const coinsLeft = s.usdPerCoin ? Math.floor(s.budgetLeft / s.usdPerCoin + 1e-9) : 0;
   $("limittitle").textContent = s.dailyLimit ? "Today's limit" : "Budget left";
@@ -472,6 +493,11 @@ function renderFriends(s) {
   $("walletaddr").textContent = account ? "paying from " + short(account) : "";
   $("connect").hidden = !!account;
   $("guestname").hidden = !isGuest(s);
+  const gs = $("giftstock");
+  if (gs.options.length !== s.stocks.length) {
+    gs.innerHTML = s.stocks.map((x) => `<option value="${esc(x.ticker)}">${esc(x.name)}</option>`).join("");
+    gs.value = s.ticker; // start on the pig's own stock
+  }
   $("pledgeform").hidden = !!s.hosted && !window.ethereum; // pledging needs a real wallet
   $("fgrid").style.gridTemplateColumns = $("pledgeform").hidden ? "1fr" : "";
   const fm = $("feedmsg");
@@ -503,7 +529,7 @@ function addReceipt(r, fresh) {
     ? `from ${who(r)}${r.note ? ` · “${esc(r.note)}”` : ""}`
     : r.matches?.length ? `includes ${matchText(r.matches)}` : "";
   row.innerHTML = `<span class="n">${label}</span><span class="usd">${usd(r.usd)}</span>` +
-    `<span class="got">+${Number(r.stock).toFixed(8)} ${state?.symbol ?? ""}</span>` +
+    `<span class="got">+${Number(r.stock).toFixed(8)} ${esc(r.symbol ?? state?.symbol ?? "")}</span>` +
     (state?.explorer
       ? `<a class="tx" href="${state.explorer}/tx/${r.hash}" target="_blank" rel="noopener">${short(r.hash, 8, 4)}</a>`
       : `<span class="tx" title="${r.hash}">${short(r.hash, 8, 4)}</span>`) +
@@ -623,7 +649,7 @@ function onEvent(ev) {
     seen.add(ev.hash);
     render(keepCount(ev.state), false);
     dropCoin(true);
-    setTimeout(() => floatGain(`${ev.name ?? short(ev.from)} fed me ${usd(ev.usd)}`), reduced ? 0 : 480);
+    setTimeout(() => floatGain(`${ev.name ?? short(ev.from)} fed me ${usd(ev.usd)}${ev.symbol && ev.symbol !== state?.symbol ? " of " + ev.symbol : ""}`), reduced ? 0 : 480);
     addReceipt(ev, true);
   } else if (ev.type === "pledged") {
     render(keepCount(ev.state), false);
@@ -730,7 +756,7 @@ async function submit(kind, body, btn, msg, working, done) {
 }
 $("feedform").onsubmit = (e) => {
   e.preventDefault();
-  submit("feed", { usd: feedUsd, note: $("note").value }, $("feedbtn"), $("feedmsg"), "Sending…", "Fed. Thank you!")
+  submit("feed", { usd: feedUsd, note: $("note").value, ticker: $("giftstock").value }, $("feedbtn"), $("feedmsg"), "Sending…", "Fed. Thank you!")
     .then((ok) => ok && ($("note").value = ""));
 };
 $("pledgeform").onsubmit = (e) => {

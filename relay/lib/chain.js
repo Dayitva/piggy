@@ -13,12 +13,13 @@ export const abi = parseAbi([
   "function pledges(address device) view returns (Pledge[])",
   "function settle(address device, uint64 total, bytes sig) returns (uint64 coins, uint256 stockOut)",
   "function feed(address device, uint256 usdcAmount, string note) returns (uint256 stockOut)",
+  "function feedStock(address device, address stock, uint256 usdcAmount, string note) returns (uint256 stockOut)",
   "function pledge(address device, uint96 usdcPerCoin, uint32 coins)",
   "event CoinsSettled(address indexed device, address indexed owner, address indexed stock, uint64 coins, uint64 settledTotal, uint256 usdcIn, uint256 stockOut)",
   "event Fed(address indexed device, address indexed from, address indexed owner, address stock, uint256 usdcIn, uint256 stockOut, string note)",
   "event Matched(address indexed device, address indexed sponsor, uint64 coins, uint256 usdcIn)",
   "error BadSignature()", "error NotAdopted()", "error Paused()", "error NothingToSettle()", "error DailyCapReached()",
-  "error NoPrice()", "error ZeroOutput()", "error ZeroAmount()", "error NoteTooLong()", "error TooManyPledges()", "error PledgeTooSmall()",
+  "error NoPrice()", "error ZeroOutput()", "error ZeroAmount()", "error InvalidConfig()", "error NoteTooLong()", "error TooManyPledges()", "error PledgeTooSmall()",
   "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
   "error ERC20InsufficientBalance(address sender, uint256 balance, uint256 needed)",
 ]);
@@ -48,6 +49,14 @@ export const usd = (v) => Number(formatUnits(v, 6));
 export const shares = (v) => formatUnits(v, 8);
 export const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 export const isAddress = (v) => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
+export const symbolOf = (addr) => dep.stocks.find((s) => same(s.address, addr))?.symbol ?? "stock";
+/** A giver may pick the stock by ticker; nothing given means the pig's own. */
+export function giftStock(ticker) {
+  if (ticker === undefined || ticker === null || ticker === "") return null;
+  const hit = dep.stocks.find((s) => s.ticker === String(ticker));
+  if (!hit) throw new Error("unknown stock");
+  return hit.address;
+}
 export const reason = (e) => {
   const text = e instanceof Error ? e.message : String(e);
   return text.match(/Error:\s*(\w+)\(/)?.[1] ?? "Reverted";
@@ -74,7 +83,7 @@ export function fedRow(l, relayerAddress) {
     name = (cut > 0 ? note.slice(0, cut) : note) || "A friend";
     note = cut > 0 ? note.slice(cut + 2) : "";
   }
-  return { kind: "fed", from: l.args.from, name, usd: usd(l.args.usdcIn), stock: shares(l.args.stockOut), note, hash: l.transactionHash };
+  return { kind: "fed", from: l.args.from, name, usd: usd(l.args.usdcIn), stock: shares(l.args.stockOut), symbol: symbolOf(l.args.stock), note, hash: l.transactionHash };
 }
 
 /** Everything the public page shows for one pig, in the same shape the local server uses. */
@@ -94,6 +103,11 @@ export async function readPig(device) {
         pub.readContract({ address: p.stock, abi: erc20, functionName: "balanceOf", args: [p.owner] }),
       ])
     : [0n, 0n, 0n, 0n];
+  // Gifts can be in any stock, so list what else the owner holds.
+  const rest = adopted ? dep.stocks.filter((s) => !same(s.address, p.stock)) : [];
+  const restBalances = await Promise.all(rest.map((s) =>
+    pub.readContract({ address: s.address, abi: erc20, functionName: "balanceOf", args: [p.owner] })));
+  const others = rest.map((s, i) => ({ symbol: s.symbol, amount: shares(restBalances[i]) })).filter((_, i) => restBalances[i] > 0n);
   const today = block.timestamp / 86_400n;
   return {
     device, sim: false, local: false, linkUp: false, watchOnly: true, hosted: true, ownerMode: false,
@@ -105,7 +119,7 @@ export async function readPig(device) {
     budgetLeft: usd(allowance < balance ? allowance : balance),
     coinsToday: p.day === today ? p.coinsToday : 0,
     coinsCounted: Number(p.settled), coinsPaid: Number(p.settled), paused: p.paused,
-    holding: shares(holding), holdingIsWallet: true, priceUsd: usd(price),
+    holding: shares(holding), holdingIsWallet: true, others, priceUsd: usd(price),
     pledges: pledgeList.map((pl) => ({ sponsor: pl.sponsor, name: null, usdPerCoin: usd(pl.usdcPerCoin), coinsLeft: pl.coinsLeft })),
     friends: [], stocks: dep.stocks.map((s) => ({ ticker: s.ticker, name: s.name })),
   };

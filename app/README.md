@@ -18,7 +18,7 @@ npm run chain            # local chain on port 8550 (leave running)
 npm run deploy:local     # test dollars, test stocks, stand-in exchange, PiggyBank
 npm run setup            # point the board at the contract and adopt it (add -- --sim for no board)
 npm run live             # relay + live page at http://localhost:3005 (add -- --sim for no board)
-npm run e2e              # full check with the software stand-in (22 checks)
+npm run e2e              # full check with the software stand-in (24 checks)
 npm run test:ui          # browser checks for the page (see scripts/ui-test.mjs)
 npx tsx scripts/board-test.ts   # full check with the real board
 ```
@@ -50,7 +50,8 @@ The tokens there are stand-ins anyone can mint, and the exchange is a fixed-pric
 
 ## Friends
 
-- `feed(device, amount, note)`: anyone pays USDC to buy stock for the pig's owner. The live
+- `feed(device, amount, note)`: anyone pays USDC to buy stock for the pig's owner. With
+  `feedStock(device, stock, amount, note)` the giver picks the stock. The live
   server then sends `piggy oink 3` so the physical pig reacts.
 - `pledge(device, perCoin, coins)`: a sponsor adds their own USDC to each of the next N coins.
   A sponsor who can't pay is skipped; they never block the owner's purchase.

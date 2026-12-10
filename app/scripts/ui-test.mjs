@@ -37,6 +37,16 @@ await js(`document.getElementById("note").value = "page ${run}"; document.getEle
 check("stand-in feed shows on the receipt", await until(() => js(`document.getElementById("rows").textContent.includes("page ${run}")`)));
 check("feed status says thanks", await until(() => js(`document.getElementById("feedmsg").textContent === "Fed. Thank you!"`)));
 
+// ---- 1b. the giver picks a different stock; sound lives in the header and starts on
+const ownStock = (await state()).state.ticker;
+check("gift stock picker starts on the pig's own stock", (await js(`document.getElementById("giftstock").value`)) === ownStock);
+await js(`document.getElementById("giftstock").value = "TSLA"; document.getElementById("note").value = "tesla ${run}"; document.getElementById("feedbtn").click()`);
+check("a gift in a chosen stock shows that stock on the receipt", await until(() => js(`[...document.querySelectorAll("#rows .row")].some((r) => r.textContent.includes("tesla ${run}") && r.textContent.includes("TSLAc"))`)));
+check("the other stock is listed under the holdings", await until(() => js(`document.getElementById("others").textContent.includes("TSLAc")`)));
+check("sound button is in the header and on", await js(`!!document.querySelector("header #sound") && document.getElementById("sound").getAttribute("aria-pressed") === "true"`));
+await until(() => js(`!document.getElementById("feedbtn").disabled`));
+await js(`document.getElementById("giftstock").value = "${ownStock}"`);
+
 // ---- 2. owner controls
 check("owner panel is offered", await js(`!document.getElementById("ownerform").hidden`));
 await js(`document.getElementById("ostock").value = "AAPL"; document.getElementById("oper").value = "2"; document.getElementById("omax").value = "15"; document.getElementById("osave").click()`);

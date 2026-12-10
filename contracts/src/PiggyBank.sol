@@ -228,9 +228,24 @@ contract PiggyBank is ReentrancyGuard {
 
     // ---------------------------------------------------------------- friends
 
-    /// @notice Buy stock for a pig's owner with your own USDC. Anyone can call this.
-    function feed(address device, uint256 usdcAmount, string calldata note)
+    /// @notice Buy stock for a pig's owner with your own USDC. Anyone can call this. Buys the
+    ///         stock the pig is set to.
+    function feed(address device, uint256 usdcAmount, string calldata note) external returns (uint256 stockOut) {
+        return _feed(device, _piggies[device].stock, usdcAmount, note);
+    }
+
+    /// @notice Like `feed`, but the giver picks the stock. Any stock the venue can price is
+    ///         allowed: it is a gift to the owner, bought with the giver's money.
+    function feedStock(address device, address stock, uint256 usdcAmount, string calldata note)
         external
+        returns (uint256 stockOut)
+    {
+        if (stock == address(0) || stock == address(usdc)) revert InvalidConfig();
+        return _feed(device, stock, usdcAmount, note);
+    }
+
+    function _feed(address device, address stock, uint256 usdcAmount, string calldata note)
+        internal
         nonReentrant
         returns (uint256 stockOut)
     {
@@ -240,8 +255,8 @@ contract PiggyBank is ReentrancyGuard {
         if (usdcAmount == 0) revert ZeroAmount();
         if (bytes(note).length > MAX_NOTE_BYTES) revert NoteTooLong();
         usdc.safeTransferFrom(msg.sender, address(this), usdcAmount);
-        stockOut = _buy(p.stock, usdcAmount, p.maxSlippageBps, owner);
-        emit Fed(device, msg.sender, owner, p.stock, usdcAmount, stockOut, note);
+        stockOut = _buy(stock, usdcAmount, p.maxSlippageBps, owner);
+        emit Fed(device, msg.sender, owner, stock, usdcAmount, stockOut, note);
     }
 
     /// @notice Promise to add `usdcPerCoin` of your USDC to each of the next `coins` coins

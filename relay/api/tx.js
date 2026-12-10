@@ -3,7 +3,7 @@
 //   POST /api/tx  {"kind":"feed","pig":"0x..","from":"0x..","usd":5,"note":"..."}
 //   POST /api/tx  {"kind":"pledge","pig":"0x..","from":"0x..","usdPerCoin":1,"coins":10}
 import { encodeFunctionData, parseUnits, toHex } from "viem";
-import { abi, dep, erc20, isAddress, pub } from "../lib/chain.js";
+import { abi, dep, erc20, giftStock, isAddress, pub } from "../lib/chain.js";
 
 const amount = (v, min, max, what) => {
   const n = Number(v);
@@ -21,7 +21,14 @@ export default async function handler(req, res) {
     let need, action;
     if (body.kind === "feed") {
       need = parseUnits(amount(body.usd, 0.01, 1000, "amount").toFixed(2), 6);
-      action = { label: "Feed the pig", data: encodeFunctionData({ abi, functionName: "feed", args: [device, need, String(body.note ?? "").slice(0, 120)] }) };
+      const stock = giftStock(body.ticker);
+      const note = String(body.note ?? "").slice(0, 120);
+      action = {
+        label: "Feed the pig",
+        data: stock
+          ? encodeFunctionData({ abi, functionName: "feedStock", args: [device, stock, need, note] })
+          : encodeFunctionData({ abi, functionName: "feed", args: [device, need, note] }),
+      };
     } else if (body.kind === "pledge") {
       const per = parseUnits(amount(body.usdPerCoin, 0.01, 100, "amount per coin").toFixed(2), 6);
       const coins = Math.round(amount(body.coins, 1, 1000, "number of coins"));

@@ -1,7 +1,7 @@
 // What the public page shows for one pig: its settings, holdings and the last ~45 minutes of
 // purchases. Read-only, cached for a few seconds so many viewers cost one read of the chain.
 //   GET /api/pig?pig=0x..   (no pig given: the default one)
-import { dep, fedRow, isAddress, readPig, recentLogs, relayer, shares, usd } from "../lib/chain.js";
+import { dep, fedRow, isAddress, readPig, recentLogs, relayer, shares, symbolOf, usd } from "../lib/chain.js";
 
 export default async function handler(req, res) {
   try {
@@ -14,7 +14,7 @@ export default async function handler(req, res) {
     const history = logs.filter((l) => l.eventName === "CoinsSettled" || l.eventName === "Fed").map((l) =>
       l.eventName === "Fed" ? fedRow(l, relayerAddress) : {
         kind: "coins", coins: Number(l.args.coins), settledTotal: Number(l.args.settledTotal),
-        usd: usd(l.args.usdcIn), stock: shares(l.args.stockOut), hash: l.transactionHash,
+        usd: usd(l.args.usdcIn), stock: shares(l.args.stockOut), symbol: symbolOf(l.args.stock), hash: l.transactionHash,
         matches: matched.filter((m) => m.transactionHash === l.transactionHash)
           .map((m) => ({ sponsor: m.args.sponsor, name: null, usd: usd(m.args.usdcIn) })),
       });

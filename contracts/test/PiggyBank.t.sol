@@ -292,6 +292,36 @@ contract PiggyBankTest is Test {
         assertEq(bank.piggy(device).settled, 0); // not a coin
     }
 
+    function test_feedStockLetsTheGiverChoose() public {
+        _adopt(owner, 0); // the pig itself buys NVDA
+        _fund(friend, 50e6);
+        vm.prank(friend);
+        uint256 out = bank.feedStock(device, address(aapl), 5e6, "have some apple");
+        assertEq(out, 0.02e8); // $5 at $250
+        assertEq(aapl.balanceOf(owner), 0.02e8);
+        assertEq(nvda.balanceOf(owner), 0);
+        assertEq(usdc.balanceOf(friend), 45e6);
+        assertEq(usdc.balanceOf(address(bank)), 0);
+        // the pig's own setting is untouched: coins still buy NVDA
+        assertEq(bank.piggy(device).stock, address(nvda));
+        bank.settle(device, 1, _coins(1));
+        assertEq(nvda.balanceOf(owner), 0.005e8);
+    }
+
+    function test_feedStockRejectsBadStocks() public {
+        _adopt(owner, 0);
+        _fund(friend, 50e6);
+        vm.startPrank(friend);
+        vm.expectRevert(PiggyBank.InvalidConfig.selector);
+        bank.feedStock(device, address(usdc), 5e6, "");
+        vm.expectRevert(PiggyBank.InvalidConfig.selector);
+        bank.feedStock(device, address(0), 5e6, "");
+        vm.expectRevert(PiggyBank.NoPrice.selector); // something the venue does not trade
+        bank.feedStock(device, address(0x1234), 5e6, "");
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(friend), 50e6);
+    }
+
     function test_feedRejectsBadInput() public {
         _fund(friend, 50e6);
         vm.startPrank(friend);
