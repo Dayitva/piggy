@@ -9,6 +9,13 @@ lights green if the purchase went through or red if not, and beeps. If it is off
 kept: it blinks red twice and tries again every 15 seconds. Totals are cumulative, so one later
 message settles everything that was missed.
 
+Every few seconds it also asks the relay whether a friend has fed the pig, and gives three beeps
+and a green flash when one has. Network work runs in a background task, so a coin always beeps
+at once even while a request is in flight.
+
+It checks the relay's HTTPS certificate against the roots in `src/roots.h`, and sets its clock
+from the internet first, since certificates are only valid between two dates.
+
 | ESP32 pin | Goes to |
 | --- | --- |
 | RX2 (GPIO16) | Dabao PB2 |
@@ -16,6 +23,8 @@ message settles everything that was missed.
 | D4 (GPIO4) | Active buzzer +, buzzer - to GND |
 | D18 (GPIO18) | Green LED through a 1k resistor, to GND |
 | D19 (GPIO19) | Red LED through a 1k resistor, to GND |
+| D21 (GPIO21) | Optional "ready" LED through a 1k resistor, to GND. The blue on-board LED shows the same. |
+| VIN | Optional: to the Dabao's VSYS pad, to run both boards from the ESP32's USB cable |
 
 Copy `src/secrets.example.h` to `src/secrets.h` and fill in the Wi-Fi name, password and relay
 address. The network must be 2.4 GHz.

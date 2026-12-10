@@ -3,7 +3,8 @@
 // The Dabao has no radio. It repeats everything it says on a one-wire serial link, and this
 // board listens. When it hears a signed coin total it posts it to the relay over Wi-Fi, then
 // shows how the purchase went. It never sees the Dabao's key, only signed messages, so it
-// cannot invent a coin.
+// cannot invent a coin. It also asks the relay every few seconds whether a friend has fed the
+// pig, and oinks when one has.
 //
 //   GPIO16 (RX2)  serial data from the Dabao's PB2 (115200 baud)
 //   GPIO4  (D4)   active buzzer +
@@ -13,16 +14,22 @@
 //                 on = Dabao alive, link wire connected, Wi-Fi up. Slow blink = no Wi-Fi.
 //                 Off = the Dabao is not running or the link wire is loose.
 //
+// Two things run side by side. The main loop listens to the Dabao and drives the lights and
+// buzzer, so a coin always beeps at once. A background task does everything that touches the
+// network, which can take seconds.
+//
 // USB serial commands (115200 baud): status, beep, beep3, green, red, wirecheck, watch.
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <driver/gpio.h>
+#include <time.h>
+#include "roots.h"
 #include "secrets.h"
 
 const int BUZZER = 4, LED = 2, GREEN = 18, RED = 19, READY = 21, LINK_RX = 16;
-const unsigned long LIGHT_MS = 1500, RETRY_MS = 15000;
+const unsigned long LIGHT_MS = 1500, RETRY_MS = 15000, FED_POLL_MS = 4000;
 
 // ---- lights and sound, timed without blocking
 unsigned long greenUntil = 0, redUntil = 0;
@@ -45,10 +52,16 @@ void blinkRedTwice() { // "counted and saved, not bought yet"
   for (int i = 0; i < 2; i++) { digitalWrite(RED, HIGH); delay(150); digitalWrite(RED, LOW); delay(150); }
 }
 
-// ---- the newest signed total we have heard and not yet seen settled
+// ---- what the network task tells the main loop to show
+enum UiEvent : uint8_t { UI_BOUGHT, UI_REFUSED, UI_SAVED, UI_FED };
+QueueHandle_t uiEvents;
+void ui(UiEvent e) { xQueueSend(uiEvents, &e, 0); }
+
+// ---- shared between the two: the newest signed total heard and not yet seen settled
+SemaphoreHandle_t lock;
 String pendingDevice, pendingSig;
 uint64_t pendingTotal = 0, settledTotal = 0;
-unsigned long nextTry = 0;
+volatile bool postNow = false;
 String lastResult = "none";
 bool wifiConfigured() { return String(WIFI_SSID) != "your network name"; }
 
@@ -84,11 +97,18 @@ void onLinkLine(const String& framed) {
   if (line.startsWith("PIGGY coins ")) {
     uint64_t total = strtoull(field(line, "total").c_str(), nullptr, 10);
     String sig = field(line, "sig"), addr = field(line, "addr");
+    bool isNew = false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (addr.length() == 42 && pendingDevice != addr) pendingDevice = addr; // also lets the gift check start
     if (total > pendingTotal && total > settledTotal && sig.length() == 132 && addr.length() == 42) {
+      pendingTotal = total; pendingSig = sig;
+      isNew = true;
+    }
+    xSemaphoreGive(lock);
+    if (isNew) {
       Serial.printf("PIGGY-ESP32 link: %s\n", line.c_str());
+      postNow = true;
       if (heardCoins) beep(1); // a new coin went in
-      pendingTotal = total; pendingSig = sig; pendingDevice = addr;
-      nextTry = 0; // post it right away
     }
     heardCoins = true;
     return;
@@ -99,53 +119,120 @@ void onLinkLine(const String& framed) {
   else if (line.startsWith("PIGGY oink ")) { showGreen(); updateLights(); beep(constrain(line.substring(11).toInt(), 1, 6)); }
 }
 
-// Post the newest total to the relay. Totals are cumulative, so only the newest ever matters.
-void postPending() {
-  if (pendingTotal <= settledTotal || millis() < nextTry) return;
-  if (!wifiConfigured() || WiFi.status() != WL_CONNECTED) {
-    if (wifiConfigured()) { lastResult = "no wifi"; blinkRedTwice(); }
-    nextTry = millis() + RETRY_MS;
-    return;
-  }
-  uint64_t total = pendingTotal;
-  digitalWrite(READY, LOW);
-  String body = "{\"device\":\"" + pendingDevice + "\",\"total\":\"" + String((unsigned long long)total) + "\",\"sig\":\"" + pendingSig + "\"}";
-  WiFiClientSecure tls;
-  tls.setInsecure(); // no certificate check: a forged reply could only show the wrong light.
-                     // It cannot cause a purchase, which needs the chip's signature on chain.
+// ---- network task
+WiFiClientSecure tls;
+unsigned long fedChecks = 0, fedSeen = 0;
+String knownFed[12]; // gift transactions already announced
+int knownFedAt = 0;
+bool fedBaseline = false;
+bool isKnownFed(const String& h) { for (auto& k : knownFed) if (k == h) return true; return false; }
+
+// One HTTPS request to the relay. The relay's certificate must chain to one of the roots in
+// roots.h, so something pretending to be the relay cannot answer for it.
+int relayCall(bool isPost, const String& query, const String& body, String& reply) {
   HTTPClient http;
   http.setTimeout(50000);
+  http.setReuse(true); // keep the connection open between calls: no new handshake each time
   int code = -1;
-  String reply;
-  if (http.begin(tls, RELAY_URL)) {
-    http.addHeader("content-type", "application/json");
-    code = http.POST(body);
+  if (http.begin(tls, String(RELAY_URL) + query)) {
+    if (isPost) { http.addHeader("content-type", "application/json"); code = http.POST(body); }
+    else code = http.GET();
     if (code > 0) reply = http.getString();
     http.end();
   }
+  return code;
+}
+
+void postPending() {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  uint64_t total = pendingTotal;
+  String device = pendingDevice, sig = pendingSig;
+  bool due = total > settledTotal;
+  xSemaphoreGive(lock);
+  if (!due) return;
+
+  String body = "{\"device\":\"" + device + "\",\"total\":\"" + String((unsigned long long)total) + "\",\"sig\":\"" + sig + "\"}";
+  String reply;
+  int code = relayCall(true, "", body, reply);
   Serial.printf("PIGGY-ESP32 relay total=%llu http=%d reply=%s\n", (unsigned long long)total, code, reply.substring(0, 160).c_str());
 
   if (code == 200 && reply.indexOf("\"ok\":true") >= 0) {
-    settledTotal = total;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (total > settledTotal) settledTotal = total;
+    xSemaphoreGive(lock);
     if (reply.indexOf("\"already\":true") >= 0) lastResult = "already bought"; // someone else relayed it first
-    else { lastResult = "bought"; showGreen(); }
+    else { lastResult = "bought"; ui(UI_BOUGHT); }
   } else if (code == 200 && reply.indexOf("\"ok\":false") >= 0) {
     // The chain said no (out of budget, paused...). The coin stays owed; ask again later.
     lastResult = "not bought: " + reply.substring(0, 80);
-    showRed();
-    nextTry = millis() + 4 * RETRY_MS;
+    ui(UI_REFUSED);
+    vTaskDelay(pdMS_TO_TICKS(4 * RETRY_MS));
   } else {
     lastResult = "relay unreachable (http " + String(code) + ")";
-    blinkRedTwice();
-    nextTry = millis() + RETRY_MS;
+    ui(UI_SAVED);
+    vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
   }
 }
 
-// ---- wiring checks kept from bring-up
+// Has a friend fed the pig? The relay lists the gifts of the last few minutes.
+void checkFed() {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  String device = pendingDevice;
+  xSemaphoreGive(lock);
+  if (device.length() != 42) return; // not heard from the Dabao yet
+  String reply;
+  if (relayCall(false, "?device=" + device, "", reply) != 200 || reply.indexOf("\"ok\":true") < 0) return;
+  fedChecks++;
+  int at = 0, fresh = 0;
+  while ((at = reply.indexOf("\"0x", at)) >= 0) {
+    String hash = reply.substring(at + 1, at + 67);
+    at += 67;
+    if (hash.length() != 66 || isKnownFed(hash)) continue;
+    knownFed[knownFedAt++ % 12] = hash;
+    fresh++;
+  }
+  // gifts already there when we started are old news
+  if (fedBaseline && fresh > 0) { fedSeen += fresh; ui(UI_FED); }
+  fedBaseline = true;
+}
+
+void netTask(void*) {
+  tls.setCACert(RELAY_ROOT_CAS);
+  bool clockSet = false;
+  unsigned long lastFedPoll = 0, lastSavedBlink = 0;
+  for (;;) {
+    if (WiFi.status() != WL_CONNECTED) {
+      // offline: say so now and then if a coin is waiting
+      xSemaphoreTake(lock, portMAX_DELAY);
+      bool waiting = pendingTotal > settledTotal;
+      xSemaphoreGive(lock);
+      if (waiting && millis() - lastSavedBlink > RETRY_MS) { lastSavedBlink = millis(); lastResult = "no wifi"; ui(UI_SAVED); }
+      vTaskDelay(pdMS_TO_TICKS(300));
+      continue;
+    }
+    if (!clockSet) {
+      // certificate checks need the date
+      configTime(0, 0, "pool.ntp.org", "time.google.com");
+      for (int i = 0; i < 40 && time(nullptr) < 1700000000; i++) vTaskDelay(pdMS_TO_TICKS(250));
+      clockSet = time(nullptr) > 1700000000;
+      Serial.printf("PIGGY-ESP32 clock %s\n", clockSet ? "set" : "NOT set (certificate checks will fail)");
+      if (!clockSet) continue;
+    }
+    if (postNow) { postNow = false; postPending(); }
+    else if (millis() - lastFedPoll > FED_POLL_MS) {
+      lastFedPoll = millis();
+      checkFed();
+      postPending(); // also the retry path for anything still owed
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+}
+
+// ---- the link wire
 volatile uint32_t edges = 0;
 void IRAM_ATTR onEdge() { edges++; }
 void linkBegin() {
-  Serial2.setRxBufferSize(2048);  // room for several coin lines while a relay call is in flight
+  Serial2.setRxBufferSize(2048);
   Serial2.begin(115200, SERIAL_8N1, LINK_RX, -1);
   // A weak pull-DOWN on the link pin (set through the driver, so the UART stays attached). The
   // Dabao drives the line high whenever it is idle, so a line that reads low for long means
@@ -153,7 +240,7 @@ void linkBegin() {
   gpio_set_pull_mode((gpio_num_t)LINK_RX, GPIO_PULLDOWN_ONLY);
 }
 
-// ---- is the Dabao there? Sample the link line; while connected it is high almost always.
+// Is the Dabao there? Sample the link line; while connected it is high almost always.
 bool linkOk = false;
 unsigned long windowStart = 0;
 unsigned int highs = 0, samples = 0;
@@ -180,6 +267,8 @@ void showReady() {
   digitalWrite(READY, on);
   digitalWrite(LED, on);
 }
+
+// ---- wiring checks kept from bring-up
 void wireCheck() { // blue LED mirrors the link wire for 5 minutes
   Serial2.end();
   pinMode(LINK_RX, INPUT_PULLDOWN);
@@ -210,15 +299,20 @@ void watch() { // raw voltage changes on the link pin for 6 s
 }
 
 void printStatus() {
-  Serial.printf("PIGGY-ESP32 status link=%s lines_ok=%lu lines_damaged=%lu wifi=%s ip=%s rssi=%d heard_total=%llu settled_total=%llu last=%s uptime_s=%lu\n",
+  xSemaphoreTake(lock, portMAX_DELAY);
+  uint64_t heard = pendingTotal, settled = settledTotal;
+  xSemaphoreGive(lock);
+  Serial.printf("PIGGY-ESP32 status link=%s lines_ok=%lu lines_damaged=%lu wifi=%s ip=%s rssi=%d heard_total=%llu settled_total=%llu gift_checks=%lu gifts=%lu last=%s uptime_s=%lu\n",
     linkOk ? "up" : "down", goodLines, badLines, !wifiConfigured() ? "not-set" : WiFi.status() == WL_CONNECTED ? "connected" : "connecting",
-    WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long long)pendingTotal, (unsigned long long)settledTotal,
-    lastResult.c_str(), millis() / 1000);
+    WiFi.localIP().toString().c_str(), WiFi.RSSI(), (unsigned long long)heard, (unsigned long long)settled,
+    fedChecks, fedSeen, lastResult.c_str(), millis() / 1000);
 }
 
 void setup() {
   for (int pin : {BUZZER, LED, GREEN, RED, READY}) { pinMode(pin, OUTPUT); digitalWrite(pin, LOW); }
   Serial.begin(115200);
+  lock = xSemaphoreCreateMutex();
+  uiEvents = xQueueCreate(8, sizeof(UiEvent));
   linkBegin();
   delay(300);
   Serial.printf("\nPIGGY-ESP32 hello chip=%s mac=%012llx\n", ESP.getChipModel(), ESP.getEfuseMac());
@@ -231,6 +325,7 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASS);
+    xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
   } else Serial.println("PIGGY-ESP32 wifi not set: fill in src/secrets.h");
 }
 
@@ -257,14 +352,20 @@ void loop() {
     if (c == '\n') { onLinkLine(linkLine); linkLine = ""; }
     else if (c != '\r' && linkLine.length() < 400) linkLine += c;
   }
+  UiEvent e;
+  while (xQueueReceive(uiEvents, &e, 0) == pdTRUE) {
+    if (e == UI_BOUGHT) showGreen();
+    else if (e == UI_REFUSED) showRed();
+    else if (e == UI_SAVED) blinkRedTwice();
+    else if (e == UI_FED) { showGreen(); updateLights(); beep(3); Serial.println("PIGGY-ESP32 a friend fed the pig"); }
+  }
   bool connected = WiFi.status() == WL_CONNECTED;
   if (connected != wasConnected) {
     wasConnected = connected;
     Serial.printf("PIGGY-ESP32 wifi %s %s\n", connected ? "connected" : "lost", connected ? WiFi.localIP().toString().c_str() : "");
-    if (connected) nextTry = 0; // send anything that was saved while offline
+    if (connected) postNow = true; // send anything that was saved while offline
   }
   watchLink();
-  postPending();
   updateLights();
   showReady();
 }

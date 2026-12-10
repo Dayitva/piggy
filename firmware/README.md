@@ -52,6 +52,8 @@ piggy selftest    fire a ~93 microsecond pulse at the coin latch; no coin is cou
 piggy drop        count one coin, as if the sensor fired
 piggy oink 3      three beeps
 piggy autostart on    start the piggy bank as soon as the board has power
+piggy linktest    hold the link pin low for a moment and read it back
+piggy key test    try the chip's key wrapping on a throwaway value (changes nothing)
 ```
 
 The full list is at the top of `piggybank/src/main.rs`.
@@ -72,3 +74,19 @@ hole into the breadboard beneath. Check each one with a multimeter, since the pi
 
 Two 1k resistors side by side (500 ohm) make an LED brighter and stay inside the 4 mA the pins
 are set to supply.
+
+## Power
+
+The board can be powered from its USB-C socket, or from 5 V on the **VSYS** pad (for example the
+VIN pin of an ESP32 dev board that is itself on USB). VSYS sits behind a diode from the USB
+socket. Do not feed the VBUS or 3.3V pads: VBUS is wired straight to the USB socket, and 3.3V
+is the regulator's output.
+
+## Two permanent options
+
+Both are off by default, and neither has been switched on on a board yet.
+
+- `piggy counter hardware PERMANENT` moves the coin count into the chip's one-way counters.
+- `piggy key wrap PERMANENT` keeps the signing key wrapped by the chip's key store and erases
+  the plain copy. If the chip's own root key ever changes, the pig's key is gone: it would
+  start again with a new address and need adopting again.

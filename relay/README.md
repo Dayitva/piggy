@@ -17,8 +17,20 @@ Deploy the `relay/` folder to Vercel as its own project, with these environment 
 | `CHAIN_ID` | e.g. `84532` |
 | `PIGGY_BANK` | The contract address from `app/deployments/<chain>.json` |
 
-`GET /api/relay` is a health check. `POST /api/relay` takes `{"device","total","sig"}`.
+The same project also serves the public pig page and what it needs:
 
-Deploy with the Vercel CLI from this folder (`vercel deploy --prod`). Do not connect the Vercel
+| Address | What it does |
+| --- | --- |
+| `/` | The public page for a pig (`/?pig=0x…` for a particular one). It asks for fresh data every few seconds. |
+| `GET /api/pig` | A pig's settings, holdings and the last ~45 minutes of purchases. Cached for a few seconds. |
+| `POST /api/relay` | Takes `{"device","total","sig"}` from the radio board and submits it. |
+| `GET /api/relay?device=0x…` | Gifts in the last few minutes, so the pig can oink when a friend feeds it. |
+| `POST /api/guest` | Test networks only: feed a pig with play money, no wallet needed. The relay pays. |
+| `POST /api/tx` | Prepares feed or pledge transactions for a visitor's own wallet to sign. |
+| `GET /api/relay` | Health check. |
+
+`./deploy.sh` exports the deployment details and the page from `../app`, then publishes.
+
+It deploys with the Vercel CLI from this folder. Do not connect the Vercel
 project to the Git repository: it would build from the repository root, find no function there,
 and replace the working relay with one that answers "not found" on every push.

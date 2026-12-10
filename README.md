@@ -23,6 +23,10 @@ coin dropped while the pig was offline, lost messages do not matter, and replay 
 Friends can join in: anyone can **feed** a pig (pay for stock for its owner; the physical pig
 beeps), or **pledge** to match the next N coins with their own money.
 
+A pig has a public page, for example https://piggy-relay.vercel.app. On the test network a
+visitor can feed it with play money from any phone, with no wallet, and the pig on the desk
+oinks a few seconds later.
+
 ## How it uses the chip
 
 | Part of the Baochip-1x | What it does here |
@@ -32,6 +36,7 @@ beeps), or **pledge** to match the next N coins with their own money.
 | TRNG | Generates the device key on first boot. |
 | RRAM data slots | Hold the key, the contract the pig is bound to, the coin count and pin settings. |
 | One-way counters | The bootloader autostart flag. Optionally the coin count, so it can never be rolled back (off by default). |
+| Key store (AES key wrap) | Optionally keeps the signing key wrapped under a key that never leaves the chip (off by default). |
 | Main CPU, Xous, Rust | secp256k1 signing and Keccak in software, the USB serial protocol. |
 
 Signing is done in software; the chip's public-key accelerator is not used.

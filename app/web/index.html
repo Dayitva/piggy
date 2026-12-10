@@ -289,7 +289,7 @@
       <div class="matchline" id="matchline"></div>
       <div class="cards">
         <div class="card">
-          <h3>Bought so far</h3>
+          <h3 id="holdtitle">Bought so far</h3>
           <div class="big"><span id="holding">0</span><small id="sym"></small></div>
           <div class="sub">worth <b id="worth">$0.00</b> at <span id="price">—</span> a share</div>
         </div>
@@ -326,6 +326,7 @@
           <button type="button" class="chip" data-usd="10" aria-pressed="false">$10</button>
           <button type="button" class="chip" data-usd="25" aria-pressed="false">$25</button>
         </div>
+        <input type="text" id="guestname" maxlength="20" placeholder="Your name" aria-label="Your name" hidden>
         <input type="text" id="note" maxlength="100" placeholder="Add a note (optional)" aria-label="Note">
         <div class="foot"><button type="submit" id="feedbtn">Feed $5</button><span class="msg" id="feedmsg">Buys stock for the owner right away.</span></div>
       </form>
@@ -460,13 +461,24 @@ const matchText = (ms) => ms.map((m) => `${usd(m.usd)} from ${who(m)}`).join(", 
 // Friends pay either from a browser wallet, or (local chain only) from stand-in test wallets.
 // Add ?wallet to the address to use a browser wallet on the local chain too.
 const useWallet = (s) => !s.local || location.search.includes("wallet");
+// On the public test page a visitor with no wallet can still feed the pig with play money.
+const isGuest = (s) => !!(s.hosted && s.guest && !account);
 let account = null;
 function renderFriends(s) {
   $("friends").hidden = !s.adopted;
   $("asbox").hidden = useWallet(s);
-  $("walletbox").hidden = !useWallet(s);
+  // the wallet option only shows where there is a wallet to connect
+  $("walletbox").hidden = !useWallet(s) || (s.hosted && !window.ethereum);
   $("walletaddr").textContent = account ? "paying from " + short(account) : "";
   $("connect").hidden = !!account;
+  $("guestname").hidden = !isGuest(s);
+  $("pledgeform").hidden = !!s.hosted && !window.ethereum; // pledging needs a real wallet
+  $("fgrid").style.gridTemplateColumns = $("pledgeform").hidden ? "1fr" : "";
+  const fm = $("feedmsg");
+  if (!fm.dataset.busy && !fm.classList.contains("bad") && !fm.dataset.done) {
+    fm.textContent = isGuest(s) ? "Play money on the test network. No wallet needed." : "Buys stock for the owner right away.";
+  }
+  $("holdtitle").textContent = s.holdingIsWallet ? "In the owner's wallet" : "Bought so far";
   const sel = $("who");
   if (sel.options.length !== s.friends.length) sel.innerHTML = s.friends.map((n) => `<option>${esc(n)}</option>`).join("");
   $("pledges").innerHTML = s.pledges
@@ -583,35 +595,68 @@ function finishRun(ev) {
 }
 
 // ---------- data
+// The page runs in two places. Next to the pig, a local server pushes events as they happen.
+// On the public site there is no such server: the page asks for the pig's state every few
+// seconds and works out what is new.
+let hosted = false;
+const pigParam = new URLSearchParams(location.search).get("pig");
+const pigUrl = () => "/api/pig" + (pigParam ? "?pig=" + encodeURIComponent(pigParam) : "");
+const seen = new Set();
+const keepCount = (st) => ({ ...st, coinsCounted: Math.max(st.coinsCounted, state?.coinsCounted ?? 0) });
+
 async function load() {
-  const r = await fetch("/api/state").then((x) => x.json());
+  let res = await fetch("/api/state");
+  if (res.status === 404) { hosted = true; res = await fetch(pigUrl()); }
+  const r = await res.json();
   if (r.error) { $("banner").className = "banner show"; $("banner").textContent = r.error; return; }
   render(r.state, false);
-  r.history.forEach((h) => addReceipt(h, false));
+  r.history.forEach((h) => { seen.add(h.hash); addReceipt(h, false); });
+}
+function onEvent(ev) {
+  if (ev.type === "link") {
+    if (state) render({ ...state, linkUp: ev.up }, false);
+  } else if (ev.type === "coin") {
+    if (state) render({ ...state, coinsCounted: ev.total }, true);
+    dropCoin();
+    startRun(ev.total, ev.sig);
+  } else if (ev.type === "fed") {
+    seen.add(ev.hash);
+    render(keepCount(ev.state), false);
+    dropCoin(true);
+    setTimeout(() => floatGain(`${ev.name ?? short(ev.from)} fed me ${usd(ev.usd)}`), reduced ? 0 : 480);
+    addReceipt(ev, true);
+  } else if (ev.type === "pledged") {
+    render(keepCount(ev.state), false);
+  } else if (ev.type === "settled" || ev.type === "skip") {
+    if (ev.hash) seen.add(ev.hash);
+    finishRun(ev);
+  }
 }
 function listen() {
+  if (hosted) { sseUp = true; return void setTimeout(poll, 3000); }
   const es = new EventSource("/api/events");
   es.onopen = () => { sseUp = true; $("live").classList.toggle("on", !state || state.sim || state.linkUp || state.watchOnly); };
   es.onerror = () => { sseUp = false; $("live").classList.remove("on"); };
-  es.onmessage = (m) => {
-    const ev = JSON.parse(m.data);
-    if (ev.type === "link") {
-      if (state) render({ ...state, linkUp: ev.up }, false);
-    } else if (ev.type === "coin") {
-      if (state) render({ ...state, coinsCounted: ev.total }, true);
-      dropCoin();
-      startRun(ev.total, ev.sig);
-    } else if (ev.type === "fed") {
-      render({ ...ev.state, coinsCounted: Math.max(ev.state.coinsCounted, state?.coinsCounted ?? 0) }, false);
-      dropCoin(true);
-      setTimeout(() => floatGain(`${ev.name ?? short(ev.from)} fed me ${usd(ev.usd)}`), reduced ? 0 : 480);
-      addReceipt(ev, true);
-    } else if (ev.type === "pledged") {
-      render({ ...ev.state, coinsCounted: Math.max(ev.state.coinsCounted, state?.coinsCounted ?? 0) }, false);
-    } else if (ev.type === "settled" || ev.type === "skip") {
-      finishRun(ev);
-    }
-  };
+  es.onmessage = (m) => onEvent(JSON.parse(m.data));
+}
+async function poll() {
+  try {
+    const r = await fetch(pigUrl()).then((x) => x.json());
+    if (r.error) throw new Error(r.error);
+    $("live").classList.add("on");
+    const fresh = r.history.filter((h) => !seen.has(h.hash));
+    if (!fresh.length) render(keepCount(r.state), false);
+    fresh.forEach((h, i) => setTimeout(() => {
+      if (seen.has(h.hash)) return;
+      seen.add(h.hash);
+      if (h.kind === "fed") return onEvent({ type: "fed", ...h, state: r.state });
+      onEvent({ type: "coin", total: h.settledTotal, sig: null });
+      setTimeout(() => onEvent({ type: "settled", ...h, ms: null, state: r.state }), 600);
+    }, i * 2200));
+  } catch {
+    $("live").classList.remove("on");
+  }
+  setTimeout(poll, 3000);
 }
 // ---------- friends: feed and pledge (local chain uses stand-in test wallets)
 let feedUsd = 5;
@@ -657,14 +702,23 @@ async function runInWallet(plan, msg) {
   }
 }
 async function submit(kind, body, btn, msg, working, done) {
-  btn.disabled = true; msg.classList.remove("bad"); msg.dataset.busy = "1"; msg.textContent = working;
+  btn.disabled = true; msg.classList.remove("bad"); msg.dataset.busy = "1"; delete msg.dataset.done; msg.textContent = working;
   try {
-    const wallet = useWallet(state);
+    // Three ways to pay: play money through the relay (public test page, no wallet needed),
+    // a browser wallet, or the local chain's stand-in wallets.
+    const guest = kind === "feed" && isGuest(state);
+    const wallet = !guest && useWallet(state);
     if (wallet && !account) await connect();
-    const r = await post(wallet ? "/api/tx/" + kind : "/api/local/" + kind, wallet ? { ...body, from: account } : { ...body, who: $("who").value });
-    if (!r.ok) throw new Error((await r.json()).error || "something went wrong");
-    if (wallet) await runInWallet(await r.json(), msg);
+    const r = guest
+      ? await post("/api/guest", { ...body, pig: pigParam, name: $("guestname").value })
+      : wallet
+        ? await post(state.hosted ? "/api/tx" : "/api/tx/" + kind, { ...body, kind, pig: pigParam, from: account })
+        : await post("/api/local/" + kind, { ...body, who: $("who").value });
+    const reply = r.status === 204 ? {} : await r.json().catch(() => ({}));
+    if (!r.ok || reply.ok === false) throw new Error(reply.error || reply.reason || "something went wrong");
+    if (wallet) await runInWallet(reply, msg);
     msg.textContent = done;
+    msg.dataset.done = "1";
     return true;
   } catch (e) {
     msg.classList.add("bad");

@@ -25,6 +25,15 @@ const OWC_FULL: u32 = 9_900;
 const OWC_MAX_CATCH_UP: u64 = 400;
 pub const HARDWARE_CONFIRM: &str = "PERMANENT";
 
+// Optional: keep the signing key wrapped (AES key-wrap under a key derived inside the chip's
+// key store, which this firmware cannot read). The wrapped key is 40 bytes across two slots;
+// byte 8 of the second slot marks it as present. Once wrapped, the plain copy is erased, so
+// what sits in storage is useless without this chip.
+const SLOT_WRAP_A: usize = SLOT_BASE + 6;
+const SLOT_WRAP_B: usize = SLOT_BASE + 7;
+const WRAP_DOMAIN: &str = "piggybank-device-key";
+pub const WRAP_CONFIRM: &str = "PERMANENT";
+
 const MARK: &[u8; 32] = b"PIGGYBANK-STATE-v1\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
 const DEFAULT_PORT: u8 = 1; // PB
 const DEFAULT_PIN: u8 = 4; // PB4 = header pin 34, next to GND on pin 33
@@ -45,6 +54,8 @@ pub struct Piggy {
     out_port: u8,
     out_pin: u8,
     hardware_count: bool,
+    wrapper: Keystore,
+    key_wrapped: bool,
 }
 
 impl Piggy {
@@ -74,7 +85,18 @@ impl Piggy {
             // written last: a half-finished first run starts over
             store.write_app_key(SLOT_MARK, MARK).expect("can't store marker");
         }
-        let key_bytes = store.read_app_key(SLOT_KEY).expect("can't read key");
+        let wrapper = Keystore::new_key(xns, WRAP_DOMAIN);
+        let wrap_b = store.read_app_key(SLOT_WRAP_B).unwrap_or([0u8; 32]);
+        let key_wrapped = wrap_b[8] == 1;
+        let key_bytes: [u8; 32] = if key_wrapped {
+            let mut wrapped = [0u8; 40];
+            wrapped[..32].copy_from_slice(&store.read_app_key(SLOT_WRAP_A).expect("can't read wrapped key"));
+            wrapped[32..].copy_from_slice(&wrap_b[..8]);
+            let plain = wrapper.unwrap_key(&wrapped, 32).expect("this chip can no longer unwrap its device key");
+            plain.as_slice().try_into().expect("unwrapped key has the wrong length")
+        } else {
+            store.read_app_key(SLOT_KEY).expect("can't read key")
+        };
         let key = SigningKey::from_slice(&key_bytes).expect("stored key is invalid");
         let domain = store.read_app_key(SLOT_DOMAIN).expect("can't read domain");
         let a = store.read_app_key(SLOT_COUNT_A).ok().and_then(|s| decode_count(&s));
@@ -90,7 +112,8 @@ impl Piggy {
         let mut address = [0u8; 20];
         address.copy_from_slice(&hash[12..]);
         let hardware_count = cfg[5] == 1;
-        let mut me = Piggy { store, key, address, domain, total, port, pin, out_port, out_pin, hardware_count };
+        let mut me =
+            Piggy { store, key, address, domain, total, port, pin, out_port, out_pin, hardware_count, wrapper, key_wrapped };
         if hardware_count {
             me.total = me.hw_total().expect("can't read the one-way counters");
         }
@@ -119,6 +142,64 @@ impl Piggy {
             }
         }
         false
+    }
+
+    pub fn key_wrapped(&self) -> bool { self.key_wrapped }
+
+    /// Wrap and unwrap a throwaway value, to show the chip's key wrapping works before the
+    /// real key is trusted to it. Changes nothing.
+    fn key_wrap_test(&self) -> String {
+        let probe = [0xA5u8; 32];
+        match self.wrapper.wrap_key(&probe) {
+            Ok(w) if w.len() == 40 => match self.wrapper.unwrap_key(&w, 32) {
+                Ok(back) if back.as_slice() == probe => "PIGGY key test ok (wrapped to 40 bytes and back)".to_string(),
+                Ok(_) => "PIGGY error key test: unwrapped value does not match".to_string(),
+                Err(e) => format!("PIGGY error key test: unwrap failed ({})", e),
+            },
+            Ok(w) => format!("PIGGY error key test: wrapped length {} (expected 40)", w.len()),
+            Err(e) => format!("PIGGY error key test: wrap failed ({})", e),
+        }
+    }
+
+    /// Move the signing key into wrapped storage and erase the plain copy. The plain copy is
+    /// only erased after the wrapped one has been read back from storage and unwrapped to the
+    /// same key.
+    fn wrap_key_now(&mut self) -> String {
+        if self.key_wrapped {
+            return "PIGGY key wrapped".to_string();
+        }
+        let plain = self.key.to_bytes();
+        let wrapped = match self.wrapper.wrap_key(plain.as_slice()) {
+            Ok(w) if w.len() == 40 => w,
+            _ => return "PIGGY error the chip could not wrap the key; nothing was changed".to_string(),
+        };
+        let mut a = [0u8; 32];
+        a.copy_from_slice(&wrapped[..32]);
+        let mut b = [0u8; 32];
+        b[..8].copy_from_slice(&wrapped[32..]);
+        if self.store.write_app_key(SLOT_WRAP_A, &a).is_err() {
+            return "PIGGY error could not store the wrapped key; nothing was changed".to_string();
+        }
+        // check what is really in storage before relying on it
+        let mut stored = [0u8; 40];
+        match self.store.read_app_key(SLOT_WRAP_A) {
+            Ok(back) => stored[..32].copy_from_slice(&back),
+            Err(_) => return "PIGGY error could not read the wrapped key back; nothing was changed".to_string(),
+        }
+        stored[32..].copy_from_slice(&b[..8]);
+        match self.wrapper.unwrap_key(&stored, 32) {
+            Ok(back) if back.as_slice() == plain.as_slice() => {}
+            _ => return "PIGGY error the wrapped key did not unwrap correctly; nothing was changed".to_string(),
+        }
+        b[8] = 1; // the marker: from here on the wrapped copy is the one that is used
+        if self.store.write_app_key(SLOT_WRAP_B, &b).is_err() {
+            return "PIGGY error could not finish storing the wrapped key; the plain key is still in use".to_string();
+        }
+        self.key_wrapped = true;
+        if self.store.write_app_key(SLOT_KEY, &[0u8; 32]).is_err() {
+            return "PIGGY key wrapped (but the plain copy could not be erased)".to_string();
+        }
+        "PIGGY key wrapped".to_string()
     }
 
     pub fn counter_line(&self) -> String {
@@ -225,6 +306,13 @@ impl Piggy {
             (Some("id"), None, _) => self.id_line(),
             (Some("coins"), None, _) => self.coins_line(),
             (Some("drop"), None, _) => self.coin(),
+            (Some("key"), None, _) => format!("PIGGY key {}", if self.key_wrapped { "wrapped" } else { "plain" }),
+            (Some("key"), Some("test"), None) => self.key_wrap_test(),
+            (Some("key"), Some("wrap"), Some(word)) if word == WRAP_CONFIRM => self.wrap_key_now(),
+            (Some("key"), Some("wrap"), _) => format!(
+                "PIGGY error this erases the plain copy of the key; afterwards only this chip can recover it. To go ahead: piggy key wrap {}",
+                WRAP_CONFIRM
+            ),
             (Some("counter"), None, _) => self.counter_line(),
             (Some("counter"), Some("hardware"), Some(word)) if word == HARDWARE_CONFIRM => self.enable_hardware_count(),
             (Some("counter"), Some("hardware"), _) => format!(
@@ -270,7 +358,7 @@ impl Piggy {
                     _ => "PIGGY error usage: piggy pin|out <PA..PF> <0-15>".to_string(),
                 }
             }
-            _ => "PIGGY error commands: id | hw | selftest | counter | coins | drop | oink [n] | domain <hex> | adopt <hex> | pin|out <port> <n> | reboot".to_string(),
+            _ => "PIGGY error commands: id | hw | selftest | key [test] | counter | coins | drop | oink [n] | domain <hex> | adopt <hex> | pin|out <port> <n> | reboot".to_string(),
         })
     }
 

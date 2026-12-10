@@ -24,6 +24,8 @@
 //!                               purchase: green = bought, red = not bought). If no answer
 //!                               comes within 8 s of a coin, red blinks twice by itself:
 //!                               the coin is counted and will be bought later.
+//!   piggy key [test]         -> PIGGY key plain|wrapped. "test" tries the chip's key wrapping
+//!                               on a throwaway value and changes nothing.
 //!   piggy counter            -> PIGGY counter mode=stored|hardware ...
 //!   piggy autostart [on|off] -> PIGGY autostart on|off. "on" makes the board start the piggy
 //!                               bank as soon as it gets power (hold PROG while plugging in
@@ -325,12 +327,13 @@ fn main() {
         if line == "piggy hw" {
             let counter = bank.lock().unwrap().counter_line();
             let count = if counter.contains("mode=hardware") { "one-way-counter" } else { "rram-slots" };
+            let key = if bank.lock().unwrap().key_wrapped() { "trng+wrapped" } else { "trng+rram" };
             let reply = match &bio {
                 Some(b) => {
                     let b = b.lock().unwrap();
-                    format!("PIGGY hw sense=bio link=bio-uart@{}baud key=trng+rram count={} edges={}", b.baud(), count, b.edges)
+                    format!("PIGGY hw sense=bio link=bio-uart@{}baud key={} count={} edges={}", b.baud(), key, count, b.edges)
                 }
-                None => format!("PIGGY hw sense=gpio link=none key=trng+rram count={} edges=0", count),
+                None => format!("PIGGY hw sense=gpio link=none key={} count={} edges=0", key, count),
             };
             emit(&usb, &reply);
             continue;
