@@ -18,7 +18,7 @@ npm run chain            # local chain on port 8550 (leave running)
 npm run deploy:local     # test dollars, test stocks, stand-in exchange, PiggyBank
 npm run setup            # point the board at the contract and adopt it (add -- --sim for no board)
 npm run live             # relay + live page at http://localhost:3005 (add -- --sim for no board)
-npm run e2e              # full check with the software stand-in (24 checks)
+npm run e2e              # full check with the software stand-in (27 checks)
 npm run test:ui          # browser checks for the page (see scripts/ui-test.mjs)
 npx tsx scripts/board-test.ts   # full check with the real board
 ```

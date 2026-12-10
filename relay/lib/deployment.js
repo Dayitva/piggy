@@ -4,9 +4,9 @@ export default {
   "chainName": "Base Sepolia testnet",
   "explorer": "https://sepolia.basescan.org",
   "rpcUrl": "https://sepolia.base.org",
-  "bank": "0xC99F453e4A877ac9244f32e6123aE261D7616d60",
-  "usdc": "0x6cdF968492AD0A4233FE2c9F0b84b5b08C878CF4",
-  "swap": "0x28413129D0298F6D2c210c553299596C4B09DFe1",
+  "bank": "0x66E05f9735820E0617cf798742D2466E0FcaA029",
+  "usdc": "0xACE5B402A50E9a818A63BE36459b0Ff2Bb8Bc13E",
+  "swap": "0xA713a2FbB21bd5696329962503D91c8510d355Eb",
   "defaultPig": "0xae617f53dd0e709573f5e030f26f9064e8f3ee19",
   "stocks": [
     {
@@ -14,70 +14,70 @@ export default {
       "symbol": "NVDAc",
       "name": "NVIDIA",
       "color": "#76B900",
-      "address": "0x3135164B9125159943D84D5fb76f8A2d2D35Efbf"
+      "address": "0x41E0E70Df83E28171c0Dd2aF2fCDB9fd8610b6f6"
     },
     {
       "ticker": "GOOGL",
       "symbol": "GOOGLc",
       "name": "Alphabet",
       "color": "#4285F4",
-      "address": "0x6815d2def06625E59C20F99c68d1663c0EAfaFA1"
+      "address": "0x58dB5a462CAb2C46f79fC27D0F297b15d472df81"
     },
     {
       "ticker": "MSFT",
       "symbol": "MSFTc",
       "name": "Microsoft",
       "color": "#00A4EF",
-      "address": "0x7E470388C200e33ADFD7C2558E4B0C37BedcaC3e"
+      "address": "0x8F1E14D1E39C0869215410b209420672468C3900"
     },
     {
       "ticker": "AMZN",
       "symbol": "AMZNc",
       "name": "Amazon",
       "color": "#FF9900",
-      "address": "0xF7148D713bb101f2c89c4BECEDeE482edF110777"
+      "address": "0x0166225a05f1f8D1e2D4730f4e524b796DD20C85"
     },
     {
       "ticker": "AAPL",
       "symbol": "AAPLc",
       "name": "Apple",
       "color": "#A2AAAD",
-      "address": "0x44475FBcd21EA79B6b4DA56D628dcfb6E3dD38a4"
+      "address": "0x0b6C14cb6Fb96f53bfC86bc14f3952812dCF96D9"
     },
     {
       "ticker": "META",
       "symbol": "METAc",
       "name": "Meta",
       "color": "#0866FF",
-      "address": "0x035d9BaE3f8a9bbB3a3e346dF6bfe55D403BfE6b"
+      "address": "0xaF47300E6526a1aefD56B17dfBe84a485226c199"
     },
     {
       "ticker": "TSLA",
       "symbol": "TSLAc",
       "name": "Tesla",
       "color": "#E82127",
-      "address": "0xa3baff8F10C69aC6187141aB6f3c9fC5378Fd727"
+      "address": "0x949824a1De594E4C79afC99b0651aB404CFC672d"
     },
     {
       "ticker": "MSTR",
       "symbol": "MSTRc",
       "name": "Strategy",
       "color": "#D9232E",
-      "address": "0x93614fc27d228bF3Caf0430e587177C75de5f6a3"
+      "address": "0x9E76E7F8dd32B46fbbb707214A776Ca7bA3097ad"
     },
     {
       "ticker": "SNDK",
       "symbol": "SNDKc",
       "name": "SanDisk",
       "color": "#ED1C24",
-      "address": "0x2FA897C7aa0DDDA0e0C05FFdDe28568D27F8BA29"
+      "address": "0x59863264E85f49faf10D066AdeCFa830662a56C1"
     },
     {
       "ticker": "SPCX",
       "symbol": "SPCXc",
       "name": "SpaceX",
       "color": "#005288",
-      "address": "0x104703Aac77B79A2A6177a9Bab65880a4e1Bf295"
+      "address": "0xd2f227c4c0bE9dBd02F94b29cBb78FB747d26239"
     }
   ]
 };

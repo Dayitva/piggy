@@ -1,6 +1,6 @@
 # Piggy
 
-A physical coin slot that buys tokenized stock. A [Baochip-1x](https://www.baochip.com/) on a
+A physical coin slot that earns tokenized stock. A [Baochip-1x](https://www.baochip.com/) on a
 Dabao board sits behind the slot, holds a key that never leaves the chip, and signs a message
 every time a coin drops. A contract on Base checks the signature and buys stock for the owner.
 
@@ -19,6 +19,12 @@ every time a coin drops. A contract on Base checks the signature and buys stock 
 
 Signing a running total, rather than one message per coin, means one signature settles every
 coin dropped while the pig was offline, lost messages do not matter, and replay is impossible.
+
+**Who pays is up to the owner.** They can pay a price per coin themselves. Or they can set that
+to zero and let sponsors pay: a grandparent abroad pledges to buy stock for each of the next 25
+coins, and pays only when a real coin goes in. The saver spends nothing and keeps the coins. The
+chip's signature is the sponsor's proof that it happened, which is the one thing an app with a
+"save" button cannot give them.
 
 Friends can join in: anyone can **feed** a pig (pay for stock for its owner; the physical pig
 beeps), or **pledge** to match the next N coins with their own money. A giver can pick which
@@ -50,7 +56,12 @@ Signing is done in software; the chip's public-key accelerator is not used.
 - It runs with no computer in the loop. With both boards on a phone charger, a coin goes
   Dabao, ESP32 over Wi-Fi, hosted relay, Base Sepolia, and the green light comes on.
 - When the relay was down, the pig kept the coins and bought them all once it came back.
-- The contract has 29 tests, the relay and page have 24 end-to-end checks and 24 browser checks.
+- Sponsor-only running works on the real boards: a coin with no sponsor is counted and nothing
+  is bought (red light); after a pledge made from the public page, the next coin is bought with
+  the sponsor's money alone (green light).
+- A gift sent from the public page makes the pig on the desk beep within about six seconds.
+- The radio board checks the relay's HTTPS certificate against pinned roots.
+- The contract has 32 tests, the relay and page have 27 end-to-end checks and 24 browser checks.
 - Wiring is solderless (pins pushed through the board's holes), which has come loose more than
   once. The link carries checksums and repeats so a bad connection loses no coins, but a loose
   wire still stops the pig until it is reseated.
@@ -79,8 +90,8 @@ Press space on the page to drop a coin.
 ## Tests
 
 ```sh
-cd contracts && forge test                 # 29 contract tests
-cd app && npm run e2e                      # 24 end-to-end checks (needs `npm run chain`)
+cd contracts && forge test                 # 32 contract tests
+cd app && npm run e2e                      # 27 end-to-end checks (needs `npm run chain`)
 cd app && npm run test:ui                  # 24 browser checks (see app/scripts/ui-test.mjs)
 # the swap adapter against real Base mainnet state (Foundry 1.9 or later):
 cd contracts && BASE_RPC_URL=https://mainnet.base.org forge test --hardfork base:Denim
