@@ -172,6 +172,21 @@ async function snapshot() {
     otherSums.set(key, (otherSums.get(key) ?? 0n) + l.args.stockOut!);
   }
   const others = [...otherSums].map(([addr, sum]) => ({ symbol: symbolOf(addr), amount: stockOf(sum) }));
+  // Every stock the pig has received, with what each is worth now. Its own stock is always
+  // listed, even at zero, so the page can say which one coins buy.
+  const heldSums = new Map<string, bigint>(otherSums);
+  if (adopted) heldSums.set(p.stock.toLowerCase(), holding);
+  const heldPrices = await Promise.all([...heldSums.keys()].map((addr) =>
+    pub.readContract({ address: dep.swap, abi: swapAbi, functionName: "priceOf", args: [addr as Address] })));
+  const holdings = [...heldSums].map(([addr, sum], i) => {
+    const t = Object.entries(dep.stocks).find(([, a]) => same(a, addr))?.[0] as Ticker | undefined;
+    const meta = t ? stockByTicker(t) : undefined;
+    const priceUsd = usdcOf(heldPrices[i]);
+    return {
+      ticker: t ?? null, symbol: meta?.symbol ?? "stock", name: meta?.name ?? "Unknown", color: meta?.color ?? "#999999",
+      amount: stockOf(sum), priceUsd, valueUsd: Number(stockOf(sum)) * priceUsd, own: same(addr, p.stock),
+    };
+  }).sort((a, b) => b.valueUsd - a.valueUsd || Number(b.own) - Number(a.own));
   const today = block.timestamp / 86_400n;
   return {
     device,
@@ -200,6 +215,7 @@ async function snapshot() {
     paused: p.paused,
     holding: stockOf(holding),
     others,
+    holdings,
     priceUsd: usdcOf(price),
     pledges: pledgeList.map((pl) => ({
       sponsor: pl.sponsor, name: nameOf(pl.sponsor), usdPerCoin: usdcOf(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,

@@ -112,6 +112,16 @@ export async function readPig(device) {
   const restBalances = await Promise.all(rest.map((s) =>
     pub.readContract({ address: s.address, abi: erc20, functionName: "balanceOf", args: [p.owner] })));
   const others = rest.map((s, i) => ({ symbol: s.symbol, amount: shares(restBalances[i]) })).filter((_, i) => restBalances[i] > 0n);
+  // Every stock held, with what each is worth now. The pig's own stock is always listed.
+  const held = adopted
+    ? [{ s: info, bal: holding, own: true }, ...rest.map((s, i) => ({ s, bal: restBalances[i], own: false })).filter((h) => h.bal > 0n)].filter((h) => h.s)
+    : [];
+  const heldPrices = await Promise.all(held.map((h) =>
+    h.own ? price : pub.readContract({ address: dep.swap, abi: swapAbi, functionName: "priceOf", args: [h.s.address] })));
+  const holdings = held.map((h, i) => ({
+    ticker: h.s.ticker, symbol: h.s.symbol, name: h.s.name, color: h.s.color, amount: shares(h.bal),
+    priceUsd: usd(heldPrices[i]), valueUsd: Number(shares(h.bal)) * usd(heldPrices[i]), own: h.own,
+  })).sort((a, b) => b.valueUsd - a.valueUsd || Number(b.own) - Number(a.own));
   const today = block.timestamp / 86_400n;
   return {
     device, sim: false, local: false, linkUp: false, watchOnly: true, hosted: true, ownerMode: false,
@@ -123,7 +133,7 @@ export async function readPig(device) {
     budgetLeft: usd(allowance < balance ? allowance : balance),
     coinsToday: p.day === today ? p.coinsToday : 0,
     coinsCounted: Number(p.settled), coinsPaid: Number(p.settled), paused: p.paused,
-    holding: shares(holding), holdingIsWallet: true, others, priceUsd: usd(price),
+    holding: shares(holding), holdingIsWallet: true, others, holdings, priceUsd: usd(price),
     // pledges made with play money through the relay all come from the relay's address
     pledges: pledgeList.map((pl) => ({
       sponsor: pl.sponsor, name: same(pl.sponsor, relayerAddress()) ? "Play-money sponsors" : null,
