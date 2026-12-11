@@ -55,7 +55,10 @@ export default async function handler(req, res) {
       if (isAddress(req.query.device)) {
         const logs = await recentLogs(req.query.device, 160);
         res.setHeader("cache-control", "public, s-maxage=2, stale-while-revalidate=3");
-        return res.status(200).json({ ok: true, fed: logs.filter((l) => l.eventName === "Fed" || l.eventName === "Pledged").map((l) => l.transactionHash) });
+        // "fed" lists gifts and new pledges together (all an older pig firmware looks at);
+        // "pledged" says which of them are pledges, so a newer one can sound them differently.
+        const hashes = (name) => logs.filter((l) => l.eventName === name).map((l) => l.transactionHash);
+        return res.status(200).json({ ok: true, fed: [...hashes("Fed"), ...hashes("Pledged")], pledged: hashes("Pledged") });
       }
       return res.status(200).json({ ok: true, relay: "piggy", chainId: dep.chainId, bank: dep.bank, relayer: relayer().account.address });
     }

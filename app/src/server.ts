@@ -221,9 +221,34 @@ async function snapshot() {
     pledges: pledgeList.map((pl) => ({
       sponsor: pl.sponsor, name: nameOf(pl.sponsor), usdPerCoin: usdcOf(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,
     })),
+    sponsors: sponsorBoard(of("Matched"), pledgeList, nameOf, usdcOf),
     friends: friends.map((f) => f.name),
     stocks: STOCKS.filter((s) => dep.stocks[s.ticker]).map((s) => ({ ticker: s.ticker, name: s.name })),
   };
+}
+
+/**
+ * Every sponsor this pig has had: what their pledges have paid for so far, and what is still
+ * promised. Built from the contract's Matched events plus the pledges standing now.
+ */
+function sponsorBoard(
+  matched: { args: { sponsor?: string; coins?: bigint | number; usdcIn?: bigint } }[],
+  standing: readonly { sponsor: string; usdcPerCoin: bigint; coinsLeft: number }[],
+  name: (a: string) => string | null, usd: (v: bigint) => number,
+) {
+  const paid = new Map<string, { coins: number; usdc: bigint }>();
+  for (const l of matched) {
+    const key = l.args.sponsor!.toLowerCase();
+    const sum = paid.get(key) ?? { coins: 0, usdc: 0n };
+    sum.coins += Number(l.args.coins); sum.usdc += l.args.usdcIn!;
+    paid.set(key, sum);
+  }
+  for (const pl of standing) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usdc: 0n });
+  return [...paid].map(([addr, sum]) => {
+    const pl = standing.find((x) => x.sponsor.toLowerCase() === addr);
+    return { sponsor: pl?.sponsor ?? addr, name: name(addr), coins: sum.coins, usd: usd(sum.usdc),
+      usdPerCoin: pl ? usd(pl.usdcPerCoin) : 0, coinsLeft: pl?.coinsLeft ?? 0 };
+  }).sort((a, b) => b.usd - a.usd || b.coinsLeft - a.coinsLeft);
 }
 
 // Which stock an address is, and how a giver's chosen ticker maps to one.

@@ -18,7 +18,7 @@
 // buzzer, so a coin always beeps at once. A background task does everything that touches the
 // network, which can take seconds.
 //
-// USB serial commands (115200 baud): status, beep, beep3, green, red, wirecheck, watch.
+// USB serial commands (115200 baud): status, beep, beep3, gift, pledge, green, red, wirecheck, watch.
 #include <Arduino.h>
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -48,12 +48,16 @@ void beep(int times, int onMs = 90, int gapMs = 110) {
     if (i + 1 < times) delay(gapMs);
   }
 }
+// The buzzer has one pitch, so each kind of news gets its own rhythm.
+//   coin: one short beep     gift: short, short, long     new sponsor: two long
+void giftSound() { beep(2, 70, 70); delay(70); beep(1, 280); }
+void pledgeSound() { beep(2, 240, 150); }
 void blinkRedTwice() { // "counted and saved, not bought yet"
   for (int i = 0; i < 2; i++) { digitalWrite(RED, HIGH); delay(150); digitalWrite(RED, LOW); delay(150); }
 }
 
 // ---- what the network task tells the main loop to show
-enum UiEvent : uint8_t { UI_BOUGHT, UI_REFUSED, UI_SAVED, UI_FED };
+enum UiEvent : uint8_t { UI_BOUGHT, UI_REFUSED, UI_SAVED, UI_FED, UI_PLEDGED };
 QueueHandle_t uiEvents;
 void ui(UiEvent e) { xQueueSend(uiEvents, &e, 0); }
 
@@ -184,16 +188,19 @@ void checkFed() {
   String reply;
   if (relayCall(false, "?device=" + device, "", reply) != 200 || reply.indexOf("\"ok\":true") < 0) return;
   fedChecks++;
-  int at = 0, fresh = 0;
-  while ((at = reply.indexOf("\"0x", at)) >= 0) {
+  // {"ok":true,"fed":[gifts and pledges],"pledged":[which of those are pledges]}
+  int pledgedAt = reply.indexOf("\"pledged\"");
+  int at = 0, gifts = 0, pledges = 0;
+  while ((at = reply.indexOf("\"0x", at)) >= 0 && (pledgedAt < 0 || at < pledgedAt)) {
     String hash = reply.substring(at + 1, at + 67);
     at += 67;
     if (hash.length() != 66 || isKnownFed(hash)) continue;
     knownFed[knownFedAt++ % 12] = hash;
-    fresh++;
+    if (pledgedAt >= 0 && reply.indexOf(hash, pledgedAt) >= 0) pledges++; else gifts++;
   }
-  // gifts already there when we started are old news
-  if (fedBaseline && fresh > 0) { fedSeen += fresh; ui(UI_FED); }
+  // what was already there when we started is old news
+  if (fedBaseline && gifts > 0) { fedSeen += gifts; ui(UI_FED); }
+  if (fedBaseline && pledges > 0) { fedSeen += pledges; ui(UI_PLEDGED); }
   fedBaseline = true;
 }
 
@@ -340,6 +347,8 @@ void loop() {
       usbLine.trim();
       if (usbLine == "beep") beep(1);
       else if (usbLine == "beep3") beep(3);
+      else if (usbLine == "gift") giftSound();
+      else if (usbLine == "pledge") pledgeSound();
       else if (usbLine == "green") showGreen();
       else if (usbLine == "red") showRed();
       else if (usbLine == "wirecheck") wireCheck();
@@ -358,7 +367,8 @@ void loop() {
     if (e == UI_BOUGHT) showGreen();
     else if (e == UI_REFUSED) showRed();
     else if (e == UI_SAVED) blinkRedTwice();
-    else if (e == UI_FED) { showGreen(); updateLights(); beep(3); Serial.println("PIGGY-ESP32 a friend fed the pig"); }
+    else if (e == UI_FED) { showGreen(); updateLights(); giftSound(); Serial.println("PIGGY-ESP32 a friend fed the pig"); }
+    else if (e == UI_PLEDGED) { showGreen(); updateLights(); pledgeSound(); Serial.println("PIGGY-ESP32 a new sponsor pledged"); }
   }
   bool connected = WiFi.status() == WL_CONNECTED;
   if (connected != wasConnected) {

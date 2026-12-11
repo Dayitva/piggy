@@ -99,6 +99,9 @@ cd contracts && BASE_RPC_URL=https://mainnet.base.org forge test --hardfork base
 
 ## With a board
 
+**[docs/BUILD.md](docs/BUILD.md) is the full build guide**: parts, a wiring diagram, the coin
+ramp, and how to check each piece. In short:
+
 1. Build and load the firmware: see [firmware/README.md](firmware/README.md).
 2. Wire it up (see [firmware/README.md](firmware/README.md)): coin contacts between PB4 and
    the GND next to it, a green LED on PB1 and a red LED on PB12, each through a 1k resistor.

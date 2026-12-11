@@ -18,6 +18,20 @@ export default async function handler(req, res) {
         matches: matched.filter((m) => m.transactionHash === l.transactionHash)
           .map((m) => ({ sponsor: m.args.sponsor, name: null, usd: usd(m.args.usdcIn) })),
       });
+    // Every sponsor so far: what their pledges have paid for, and what is still promised.
+    const paid = new Map();
+    for (const m of matched) {
+      const key = m.args.sponsor.toLowerCase();
+      const sum = paid.get(key) ?? { coins: 0, usd: 0 };
+      sum.coins += Number(m.args.coins); sum.usd += usd(m.args.usdcIn);
+      paid.set(key, sum);
+    }
+    for (const pl of state.pledges) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usd: 0 });
+    state.sponsors = [...paid].map(([addr, sum]) => {
+      const pl = state.pledges.find((x) => x.sponsor.toLowerCase() === addr);
+      return { sponsor: pl?.sponsor ?? addr, name: relayerAddress && addr === relayerAddress.toLowerCase() ? "Play-money sponsors" : null,
+        coins: sum.coins, usd: Math.round(sum.usd * 100) / 100, usdPerCoin: pl?.usdPerCoin ?? 0, coinsLeft: pl?.coinsLeft ?? 0 };
+    }).sort((a, b) => b.usd - a.usd || b.coinsLeft - a.coinsLeft);
     res.setHeader("cache-control", "public, s-maxage=3, stale-while-revalidate=5");
     return res.status(200).json({ state, history: history.slice(-40) });
   } catch (e) {

@@ -184,6 +184,21 @@
   .pledge b { font-weight: 700; }
   .pledge .x { all: unset; cursor: pointer; margin-left: 8px; font-family: var(--mono); font-size: 12px; color: var(--warn); text-decoration: underline; }
   .pledge .x:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
+  .mine { margin-top: 14px; background: #fff3c9; border: 1px solid #e5cf86; border-radius: 14px; padding: 13px 16px; font-size: 16.5px; line-height: 1.45; }
+  .mine b { font-weight: 700; }
+  .mine small { display: block; margin-top: 4px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .board { margin-top: 18px; }
+  .board h3 { margin: 0 0 6px; font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .sp { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 2fr) auto; gap: 6px 18px; align-items: center; padding: 11px 0; border-top: 1px dashed var(--line); }
+  .sp:first-child { border-top: 0; }
+  .sp .who { font-size: 17px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sp .who em { font-style: normal; font-family: var(--mono); font-size: 10.5px; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
+  .sp .did { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  .sp .did b { color: var(--green); font-weight: 700; }
+  .sp .track { height: 8px; border-radius: 999px; background: var(--paper-2); overflow: hidden; margin-top: 6px; }
+  .sp .track i { display: block; height: 100%; background: var(--green); border-radius: 999px; transition: width .6s cubic-bezier(.2,.8,.2,1); }
+  .sp .left { font-family: var(--mono); font-size: 12.5px; text-align: right; white-space: nowrap; }
+  .sp .left b { font-size: 15px; }
   .owner { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
   .owner label { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .owner .foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
@@ -245,6 +260,8 @@
     .step p { grid-column: 2; min-height: 0; }
     .lower { grid-template-columns: 1fr; }
     .fgrid { grid-template-columns: 1fr; }
+    .sp { grid-template-columns: 1fr auto; }
+    .sp .did { grid-column: 1 / -1; grid-row: 2; }
     .fhead .as { margin-left: 0; }
     .row .more { grid-column: 1 / -1; }
     .row { grid-template-columns: 66px 56px minmax(0, 1fr); }
@@ -411,6 +428,11 @@
         <div class="pledges" id="pledges"></div>
         <div class="foot"><button type="submit" id="pledgebtn">Pledge</button><span class="msg" id="pledgemsg"></span></div>
       </form>
+    </div>
+    <div class="mine" id="mine" hidden></div>
+    <div class="board" id="board" hidden>
+      <h3>Sponsors so far</h3>
+      <div id="sponsors"></div>
     </div>
   </section>
 
@@ -608,10 +630,50 @@ function renderFriends(s) {
     .map((p) => `<span class="pledge"><b>${who(p)}</b> adds <b>${usd(p.usdPerCoin)}</b> to each of the next <b>${p.coinsLeft}</b> coin${p.coinsLeft === 1 ? "" : "s"}` +
       (s.ownerMode ? `<button type="button" class="x" data-sponsor="${esc(p.sponsor)}">turn away</button>` : "") + `</span>`)
     .join("");
+  renderSponsors(s);
   const extra = s.pledges.reduce((sum, p) => sum + p.usdPerCoin, 0);
   $("matchline").innerHTML = extra ? `${s.usdPerCoin ? "Friends add" : "Sponsors pay"} <b>${usd(extra)}</b> ${s.usdPerCoin ? "to" : "for"} the next coin.`
     : s.adopted && !s.usdPerCoin ? "No sponsor yet. Pledge below to back this pig." : "";
   updatePledgeMsg();
+}
+
+// ---------- sponsors: what each one's pledge has paid for, and what the visitor's own has done
+const mineKey = (s) => "piggy-pledge-" + s.device.toLowerCase();
+const loadMine = (s) => { try { return JSON.parse(localStorage.getItem(mineKey(s)) || "null"); } catch { return null; } };
+// Which row on the board is "me": a wallet's address, a local test friend's name, or (with
+// play money) the relay's shared pot.
+const isMe = (row, me) => me && (me.addr ? row.sponsor.toLowerCase() === me.addr : row.name === me.name);
+function whoAmI(s) {
+  if (isGuest(s)) return { name: "Play-money sponsors", shared: true };
+  if (useWallet(s)) return account ? { addr: account.toLowerCase() } : null;
+  return { name: $("who").value };
+}
+function rememberPledge(s, per, n) {
+  const me = whoAmI(s); if (!me) return;
+  const row = (s.sponsors ?? []).find((r) => isMe(r, me));
+  try { localStorage.setItem(mineKey(s), JSON.stringify({ ...me, at: Date.now(), per, n, coins0: row?.coins ?? 0, usd0: row?.usd ?? 0 })); } catch { /* storage unavailable */ }
+}
+const ago = (ms) => { const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
+function renderSponsors(s) {
+  const rows = s.sponsors ?? [];
+  const mine = loadMine(s);
+  $("board").hidden = !rows.length;
+  $("sponsors").innerHTML = rows.map((r) => {
+    const total = r.coins + r.coinsLeft;
+    return `<div class="sp"><span class="who">${who(r)}${isMe(r, mine) && !mine.shared ? "<em>you</em>" : ""}</span>` +
+      `<span class="did">paid for <b>${r.coins}</b> coin${r.coins === 1 ? "" : "s"} · <b>${usd(r.usd)}</b> of stock` +
+      `<div class="track"><i style="width:${total ? (r.coins / total) * 100 : 0}%"></i></div></span>` +
+      `<span class="left">${r.coinsLeft ? `<b>${r.coinsLeft}</b> to go at ${usd(r.usdPerCoin)}` : "pledge used up"}</span></div>`;
+  }).join("");
+  const box = $("mine");
+  const row = mine && rows.find((r) => isMe(r, mine));
+  box.hidden = !row;
+  if (!row) return;
+  const coins = Math.max(0, row.coins - mine.coins0), spent = Math.max(0, row.usd - mine.usd0);
+  box.innerHTML = `<b>Your pledge</b> of ${usd(mine.per)} × ${mine.n} coins, ${ago(mine.at)}: ` +
+    (coins ? `<b>${coins}</b> real coin${coins === 1 ? " has" : "s have"} dropped since, and ${mine.shared ? "the pot" : "you"} bought <b>${usd(spent)}</b> of stock for the owner.`
+           : `no coin has dropped yet, so nothing has been spent.`) +
+    (mine.shared ? `<small>Play money on the test network is one shared pot, so this counts every coin the pot has paid for since you pledged.</small>` : "");
 }
 
 function addReceipt(r, fresh) {
@@ -868,7 +930,8 @@ $("feedform").onsubmit = (e) => {
 $("pledgeform").onsubmit = (e) => {
   e.preventDefault();
   submit("pledge", { usdPerCoin: Number($("per").value), coins: Number($("pcoins").value) },
-    $("pledgebtn"), $("pledgemsg"), "Pledging…", "Pledged. It kicks in on the next coin.");
+    $("pledgebtn"), $("pledgemsg"), "Pledging…", "Pledged. It kicks in on the next coin.")
+    .then((ok) => { if (ok && state) { rememberPledge(state, Number($("per").value), Number($("pcoins").value)); renderSponsors(state); } });
 };
 
 // ---------- owner controls (only offered when this computer holds the owner's key)

@@ -9,8 +9,8 @@ lights green if the purchase went through or red if not, and beeps. If it is off
 kept: it blinks red twice and tries again every 15 seconds. Totals are cumulative, so one later
 message settles everything that was missed.
 
-Every few seconds it also asks the relay whether a friend has fed the pig, and gives three beeps
-and a green flash when one has. Network work runs in a background task, so a coin always beeps
+Every few seconds it also asks the relay whether a friend has fed the pig, or a new sponsor has
+pledged. A gift sounds short, short, long; a pledge is two long beeps; both flash green. Network work runs in a background task, so a coin always beeps
 at once even while a request is in flight.
 
 It checks the relay's HTTPS certificate against the roots in `src/roots.h`, and sets its clock
@@ -31,7 +31,7 @@ address. The network must be 2.4 GHz.
 
 Build and load with [PlatformIO](https://platformio.org): `pio run -t upload`.
 
-Over USB serial (115200 baud) it accepts: `status`, `beep`, `beep3`, `green`, `red`, and two wiring
+Over USB serial (115200 baud) it accepts: `status`, `beep`, `beep3`, `gift`, `pledge`, `green`, `red`, and two wiring
 checks: `wirecheck` (blue LED shows whether the link wire is connected, for 5 minutes) and
 `watch` (counts voltage changes on the link pin).
 
