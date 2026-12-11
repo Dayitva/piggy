@@ -423,6 +423,63 @@ contract PiggyBankTest is Test {
         assertEq(usdc.balanceOf(friend), 8e6);
     }
 
+    function test_pledgeCanChooseItsOwnStock() public {
+        _sponsorOnly(); // the pig buys NVDA; the owner pays nothing
+        _fund(friend, 50e6);
+        _fund(friend2, 50e6);
+        vm.prank(friend);
+        bank.pledgeStock(device, address(aapl), 5e6, 2); // grandma wants Apple
+        vm.prank(friend2);
+        bank.pledge(device, 2e6, 10); // whatever the pig buys
+        bank.settle(device, 1, _coins(1));
+        assertEq(aapl.balanceOf(owner), 0.02e8); // $5 at $250
+        assertEq(nvda.balanceOf(owner), 0.01e8); // $2 at $200
+        assertEq(usdc.balanceOf(friend), 45e6);
+        assertEq(usdc.balanceOf(friend2), 48e6);
+        assertEq(usdc.balanceOf(address(bank)), 0);
+        // the Apple pledge runs out after its second coin and is removed
+        bank.settle(device, 3, _coins(3));
+        assertEq(aapl.balanceOf(owner), 0.04e8);
+        assertEq(nvda.balanceOf(owner), 0.03e8);
+        assertEq(bank.pledges(device).length, 1);
+    }
+
+    function test_onePledgePerStockAndChoosingThePigsStockPools() public {
+        _adopt(owner, 0);
+        _fund(friend, 50e6);
+        vm.startPrank(friend);
+        bank.pledge(device, 1e6, 5);
+        bank.pledgeStock(device, address(aapl), 1e6, 5);
+        bank.pledgeStock(device, address(nvda), 1e6, 5); // same as the pig's: pooled
+        assertEq(bank.pledges(device).length, 3);
+        bank.pledgeStock(device, address(aapl), 2e6, 1); // replaces the Apple one
+        assertEq(bank.pledges(device).length, 3);
+        vm.expectRevert(PiggyBank.InvalidConfig.selector);
+        bank.pledgeStock(device, address(usdc), 1e6, 1);
+        vm.expectRevert(); // a stock the venue cannot price
+        bank.pledgeStock(device, address(0xDEAD), 1e6, 1);
+        vm.stopPrank();
+        bank.settle(device, 1, _coins(1));
+        assertEq(nvda.balanceOf(owner), 0.015e8); // $1 owner + $1 + $1 pooled, at $200
+        assertEq(aapl.balanceOf(owner), 0.008e8); // $2 at $250
+        // turning the sponsor away removes every pledge of theirs
+        vm.prank(owner);
+        bank.removePledge(device, friend);
+        assertEq(bank.pledges(device).length, 0);
+    }
+
+    function test_unpricedSponsorStockNeverBlocksThePig() public {
+        _adopt(owner, 0);
+        _fund(friend, 50e6);
+        vm.prank(friend);
+        bank.pledgeStock(device, address(aapl), 1e6, 5);
+        swap.setPrice(address(aapl), 0); // the venue stops pricing it
+        bank.settle(device, 1, _coins(1));
+        assertEq(nvda.balanceOf(owner), 0.005e8); // the owner's own $1 still buys
+        assertEq(usdc.balanceOf(friend), 50e6); // the sponsor paid nothing
+        assertEq(bank.pledges(device)[0].coinsLeft, 5); // and keeps the pledge
+    }
+
     function test_pledgeReplaceAndCancel() public {
         _adopt(owner, 0);
         vm.startPrank(friend);
@@ -441,7 +498,7 @@ contract PiggyBankTest is Test {
 
     function test_pledgeListIsBoundedAndOwnerCanClear() public {
         _adopt(owner, 0);
-        for (uint160 i = 1; i <= 8; ++i) {
+        for (uint160 i = 1; i <= 12; ++i) {
             vm.prank(address(i + 1000));
             bank.pledge(device, 1e4, 1);
         }
@@ -455,7 +512,7 @@ contract PiggyBankTest is Test {
         bank.removePledge(device, address(1001));
         vm.prank(friend);
         bank.pledge(device, 1e6, 1);
-        assertEq(bank.pledges(device).length, 8);
+        assertEq(bank.pledges(device).length, 12);
     }
 
     function test_releaseClearsPledges() public {

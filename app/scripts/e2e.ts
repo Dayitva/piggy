@@ -151,5 +151,14 @@ await until(() => settled.length > n1);
 check("a sponsor's pledge alone buys the stock", settled[settled.length - 1].usdcIn === parseUnits("2", 6) && settled[settled.length - 1].stockOut > 0n);
 check("the owner of a sponsor-only pig spends nothing", (await usdcBal(owner.account.address)) === ownerBefore);
 
+// ---- a sponsor who chooses their own stock
+const aapl1 = await aaplOf();
+await sendAs(friend, { address: bank, abi: piggyAbi, functionName: "pledgeStock", args: [id.addr, aapl, parseUnits("2.7", 6), 1] } as never);
+n1 = settled.length;
+dev.drop();
+await until(() => settled.length > n1);
+check("a pledge can buy the stock its sponsor chose", (await aaplOf()) - aapl1 === 1_000_000n); // $2.70 at $270
+check("and the settlement counts that money", settled[settled.length - 1].usdcIn === parseUnits("2.7", 6) && settled[settled.length - 1].stockOut === 0n);
+
 console.log(`\n${passed} checks passed`);
 process.exit(0);

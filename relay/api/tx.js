@@ -33,7 +33,12 @@ export default async function handler(req, res) {
       const per = parseUnits(amount(body.usdPerCoin, 0.01, 100, "amount per coin").toFixed(2), 6);
       const coins = Math.round(amount(body.coins, 1, 1000, "number of coins"));
       need = per * BigInt(coins);
-      action = { label: "Make the pledge", data: encodeFunctionData({ abi, functionName: "pledge", args: [device, per, coins] }) };
+      let stock = giftStock(body.ticker);
+      const pig = await pub.readContract({ address: dep.bank, abi, functionName: "piggy", args: [device] });
+      if (stock && stock.toLowerCase() === pig.stock.toLowerCase()) stock = null; // "whatever the pig buys"
+      action = { label: "Make the pledge", data: stock
+        ? encodeFunctionData({ abi, functionName: "pledgeStock", args: [device, stock, per, coins] })
+        : encodeFunctionData({ abi, functionName: "pledge", args: [device, per, coins] }) };
     } else throw new Error("unknown kind");
     const [balance, allowance] = await Promise.all([
       pub.readContract({ address: dep.usdc, abi: erc20, functionName: "balanceOf", args: [body.from] }),

@@ -8,17 +8,19 @@ export const NO_DAILY_LIMIT = 4_294_967_295;
 
 export const abi = parseAbi([
   "struct Piggy { address owner; uint64 settled; bool paused; address stock; uint96 usdcPerCoin; uint32 maxCoinsPerDay; uint16 maxSlippageBps; uint64 day; uint32 coinsToday; }",
-  "struct Pledge { address sponsor; uint96 usdcPerCoin; uint32 coinsLeft; }",
+  "struct Pledge { address sponsor; uint96 usdcPerCoin; uint32 coinsLeft; address stock; }",
   "function piggy(address device) view returns (Piggy)",
   "function pledges(address device) view returns (Pledge[])",
   "function settle(address device, uint64 total, bytes sig) returns (uint64 coins, uint256 stockOut)",
   "function feed(address device, uint256 usdcAmount, string note) returns (uint256 stockOut)",
   "function feedStock(address device, address stock, uint256 usdcAmount, string note) returns (uint256 stockOut)",
   "function pledge(address device, uint96 usdcPerCoin, uint32 coins)",
+  "function pledgeStock(address device, address stock, uint96 usdcPerCoin, uint32 coins)",
   "event CoinsSettled(address indexed device, address indexed owner, address indexed stock, uint64 coins, uint64 settledTotal, uint256 usdcIn, uint256 stockOut)",
   "event Fed(address indexed device, address indexed from, address indexed owner, address stock, uint256 usdcIn, uint256 stockOut, string note)",
   "event Matched(address indexed device, address indexed sponsor, uint64 coins, uint256 usdcIn)",
-  "event Pledged(address indexed device, address indexed sponsor, uint96 usdcPerCoin, uint32 coins)",
+  "event MatchedStock(address indexed device, address indexed sponsor, address indexed stock, uint64 coins, uint256 usdcIn, uint256 stockOut)",
+  "event Pledged(address indexed device, address indexed sponsor, address stock, uint96 usdcPerCoin, uint32 coins)",
   "error BadSignature()", "error NotAdopted()", "error Paused()", "error NothingToSettle()", "error DailyCapReached()",
   "error NoPrice()", "error ZeroOutput()", "error ZeroAmount()", "error InvalidConfig()", "error NoteTooLong()", "error TooManyPledges()", "error PledgeTooSmall()",
   "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
@@ -178,6 +180,8 @@ export async function readPig(device) {
     pledges: pledgeList.map((pl) => ({
       sponsor: pl.sponsor, name: same(pl.sponsor, relayerAddress()) ? "Play-money sponsors" : null,
       usdPerCoin: usd(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,
+      // what this sponsor's money buys: their own choice, or whatever the pig is set to
+      symbol: /^0x0+$/.test(pl.stock) ? info?.symbol ?? null : symbolOf(pl.stock),
     })),
     friends: [], stocks: dep.stocks.map((s) => ({ ticker: s.ticker, name: s.name })),
   };

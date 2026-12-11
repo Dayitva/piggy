@@ -227,7 +227,7 @@
   @keyframes print { 0% { opacity: 0; transform: translateY(-10px); background: #fff3c9; } 100% { opacity: 1; transform: none; background: transparent; } }
   .row .n { font-weight: 700; }
   .row .usd { color: var(--muted); }
-  .row .got { font-weight: 700; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .got { font-weight: 700; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
   .row .tx { color: var(--muted); font-size: 11.5px; }
   .row .more { grid-column: 2 / -1; color: var(--muted); font-size: 12px; margin-top: -4px; overflow-wrap: anywhere; }
   .row.gift .n { color: var(--pig-deep); }
@@ -421,6 +421,7 @@
         <h3>Match every coin</h3>
         <div class="lead">Add
           <select id="per" aria-label="Amount per coin"><option value="0.5">$0.50</option><option value="1" selected>$1</option><option value="2">$2</option><option value="5">$5</option></select>
+          of <select id="pstock" aria-label="Which stock your pledge buys"></select>
           to each of the next
           <select id="pcoins" aria-label="Number of coins"><option>5</option><option selected>10</option><option>25</option><option>50</option></select>
           coins.</div>
@@ -616,6 +617,11 @@ function renderFriends(s) {
     gs.innerHTML = s.stocks.map((x) => `<option value="${esc(x.ticker)}">${esc(x.name)}</option>`).join("");
     gs.value = s.ticker; // start on the pig's own stock
   }
+  const ps = $("pstock");
+  if (ps.options.length !== s.stocks.length) {
+    ps.innerHTML = gs.innerHTML;
+    ps.value = s.ticker;
+  }
   // pledging needs a wallet, except on the public test page where play money will do
   $("pledgeform").hidden = !!s.hosted && !window.ethereum && !s.guest;
   $("fgrid").style.gridTemplateColumns = $("pledgeform").hidden ? "1fr" : "";
@@ -627,7 +633,7 @@ function renderFriends(s) {
   const sel = $("who");
   if (sel.options.length !== s.friends.length) sel.innerHTML = s.friends.map((n) => `<option>${esc(n)}</option>`).join("");
   $("pledges").innerHTML = s.pledges
-    .map((p) => `<span class="pledge"><b>${who(p)}</b> adds <b>${usd(p.usdPerCoin)}</b> to each of the next <b>${p.coinsLeft}</b> coin${p.coinsLeft === 1 ? "" : "s"}` +
+    .map((p) => `<span class="pledge"><b>${who(p)}</b> adds <b>${usd(p.usdPerCoin)}</b>${p.symbol && p.symbol !== s.symbol ? ` of <b>${esc(p.symbol)}</b>` : ""} to each of the next <b>${p.coinsLeft}</b> coin${p.coinsLeft === 1 ? "" : "s"}` +
       (s.ownerMode ? `<button type="button" class="x" data-sponsor="${esc(p.sponsor)}">turn away</button>` : "") + `</span>`)
     .join("");
   renderSponsors(s);
@@ -663,7 +669,9 @@ function renderSponsors(s) {
     return `<div class="sp"><span class="who">${who(r)}${isMe(r, mine) && !mine.shared ? "<em>you</em>" : ""}</span>` +
       `<span class="did">paid for <b>${r.coins}</b> coin${r.coins === 1 ? "" : "s"} · <b>${usd(r.usd)}</b> of stock` +
       `<div class="track"><i style="width:${total ? (r.coins / total) * 100 : 0}%"></i></div></span>` +
-      `<span class="left">${r.coinsLeft ? `<b>${r.coinsLeft}</b> to go at ${usd(r.usdPerCoin)}` : "pledge used up"}</span></div>`;
+      `<span class="left">${(r.standing ?? []).length
+        ? r.standing.map((x) => `<b>${x.coinsLeft}</b> to go at ${usd(x.usdPerCoin)}${x.symbol ? " " + esc(x.symbol) : ""}`).join("<br>")
+        : "pledge used up"}</span></div>`;
   }).join("");
   const box = $("mine");
   const row = mine && rows.find((r) => isMe(r, mine));
@@ -675,6 +683,13 @@ function renderSponsors(s) {
            : `no coin has dropped yet, so nothing has been spent.`) +
     (mine.shared ? `<small>Play money on the test network is one shared pot, so this counts every coin the pot has paid for since you pledged.</small>` : "");
 }
+
+// What one settlement bought: the pig's own stock, plus any stock a sponsor chose for themselves.
+function boughtParts(r) {
+  const own = Number(r.stock) > 0 || !r.extras?.length ? [{ stock: r.stock, symbol: r.symbol ?? state?.symbol }] : [];
+  return [...own, ...(r.extras ?? [])];
+}
+const boughtText = (r, digits) => boughtParts(r).map((x) => `${Number(x.stock).toFixed(digits)} ${esc(x.symbol ?? "")}`).join(" + ");
 
 function addReceipt(r, fresh) {
   const rows = $("rows");
@@ -688,8 +703,10 @@ function addReceipt(r, fresh) {
   const more = gift
     ? `from ${who(r)}${r.note ? ` · “${esc(r.note)}”` : ""}`
     : !Number(r.usd) ? "counted, no sponsor" : r.matches?.length ? `includes ${matchText(r.matches)}` : "";
+  // a sponsor may have chosen a different stock: list each stock bought
+  const parts = gift ? [r] : boughtParts(r);
   row.innerHTML = `<span class="n">${label}</span><span class="usd">${usd(r.usd)}</span>` +
-    `<span class="got">+${Number(r.stock).toFixed(8)} ${esc(r.symbol ?? state?.symbol ?? "")}</span>` +
+    `<span class="got">${parts.map((x) => `+${Number(x.stock).toFixed(8)} ${esc(x.symbol ?? state?.symbol ?? "")}`).join("<br>")}</span>` +
     (state?.explorer
       ? `<a class="tx" href="${state.explorer}/tx/${r.hash}" target="_blank" rel="noopener">${short(r.hash, 8, 4)}</a>`
       : `<span class="tx" title="${r.hash}">${short(r.hash, 8, 4)}</span>`) +
@@ -777,9 +794,9 @@ function finishRun(ev) {
     addReceipt(ev, true);
   } else if (ev.type === "settled") {
     setStep(3, "done");
-    $("d4").innerHTML = `Bought <b>${Number(ev.stock).toFixed(8)} ${state.symbol}</b> for ${usd(ev.usd)}` +
+    $("d4").innerHTML = `Bought <b>${boughtText(ev, 8)}</b> for ${usd(ev.usd)}` +
       (ev.matches?.length ? `<br>includes ${matchText(ev.matches)}` : ev.ms != null ? `<br>${ev.ms} ms after the chip signed` : "");
-    floatGain(`+${Number(ev.stock).toFixed(6)} ${state.symbol}`);
+    floatGain(`+${boughtText(ev, 6)}`);
     addReceipt(ev, true);
   } else {
     setStep(3, "fail");
@@ -929,7 +946,7 @@ $("feedform").onsubmit = (e) => {
 };
 $("pledgeform").onsubmit = (e) => {
   e.preventDefault();
-  submit("pledge", { usdPerCoin: Number($("per").value), coins: Number($("pcoins").value) },
+  submit("pledge", { usdPerCoin: Number($("per").value), coins: Number($("pcoins").value), ticker: $("pstock").value },
     $("pledgebtn"), $("pledgemsg"), "Pledging…", "Pledged. It kicks in on the next coin.")
     .then((ok) => { if (ok && state) { rememberPledge(state, Number($("per").value), Number($("pcoins").value)); renderSponsors(state); } });
 };

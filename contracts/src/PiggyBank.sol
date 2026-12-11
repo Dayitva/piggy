@@ -49,15 +49,18 @@ contract PiggyBank is ReentrancyGuard {
 
     /// A promise by `sponsor` to add `usdcPerCoin` of their own USDC to each of the next
     /// `coinsLeft` coins dropped into a pig.
+    /// `stock` is what the sponsor's money buys: zero means "whatever the pig is set to".
+    /// A sponsor can hold one pledge per stock on a pig.
     struct Pledge {
         address sponsor;
         uint96 usdcPerCoin;
         uint32 coinsLeft;
+        address stock;
     }
 
     uint16 public constant MAX_SLIPPAGE_BPS = 1_000;
     /// Bounds the work `settle` does. Owners can clear pledges they do not want.
-    uint256 public constant MAX_PLEDGES = 8;
+    uint256 public constant MAX_PLEDGES = 12;
     uint96 public constant MIN_PLEDGE_PER_COIN = 1e4; // $0.01
     uint256 public constant MAX_NOTE_BYTES = 140;
     uint256 internal constant BPS = 10_000;
@@ -100,9 +103,14 @@ contract PiggyBank is ReentrancyGuard {
         uint256 stockOut,
         string note
     );
-    event Pledged(address indexed device, address indexed sponsor, uint96 usdcPerCoin, uint32 coins);
+    event Pledged(address indexed device, address indexed sponsor, address stock, uint96 usdcPerCoin, uint32 coins);
     /// A sponsor's pledge paid toward coins in a settlement (same transaction as CoinsSettled).
     event Matched(address indexed device, address indexed sponsor, uint64 coins, uint256 usdcIn);
+    /// A match whose sponsor chose a different stock from the pig's: bought on its own, in the
+    /// same transaction. Emitted as well as `Matched`.
+    event MatchedStock(
+        address indexed device, address indexed sponsor, address indexed stock, uint64 coins, uint256 usdcIn, uint256 stockOut
+    );
 
     error ZeroAddress();
     error ZeroAmount();
@@ -225,12 +233,16 @@ contract PiggyBank is ReentrancyGuard {
         // The owner's own share may be zero: a pig can run purely on what sponsors pledge.
         uint256 usdcIn = uint256(coins) * p.usdcPerCoin;
         if (usdcIn > 0) usdc.safeTransferFrom(owner, address(this), usdcIn);
-        usdcIn += _collectMatches(device, coins);
+        // Sponsors who chose their own stock have it bought here, apart; the rest is pooled.
+        (uint256 pooled, uint256 apart) = _collectMatches(device, coins, stock, p.maxSlippageBps, owner);
+        usdcIn += pooled;
         // With no money from anyone the coins are still counted, so a pledge made later pays
         // only for coins dropped after it, never for a backlog.
         if (usdcIn > 0) stockOut = _buy(stock, usdcIn, p.maxSlippageBps, owner);
 
-        emit CoinsSettled(device, owner, stock, coins, p.settled, usdcIn, stockOut);
+        // usdcIn is everything spent on these coins; stockOut is the pig's own stock only
+        // (other stocks are in MatchedStock).
+        emit CoinsSettled(device, owner, stock, coins, p.settled, usdcIn + apart, stockOut);
     }
 
     // ---------------------------------------------------------------- friends
@@ -267,15 +279,28 @@ contract PiggyBank is ReentrancyGuard {
     }
 
     /// @notice Promise to add `usdcPerCoin` of your USDC to each of the next `coins` coins
-    ///         dropped into this pig. Replaces any pledge you already have on it; `coins = 0`
-    ///         cancels. You must also approve this contract for the USDC. If your approval or
-    ///         balance runs short the pig still settles, just without your match.
+    ///         dropped into this pig, buying whatever stock the pig is set to. Replaces any
+    ///         such pledge you already have on it; `coins = 0` cancels. You must also approve
+    ///         this contract for the USDC. If your approval or balance runs short the pig
+    ///         still settles, just without your match.
     function pledge(address device, uint96 usdcPerCoin, uint32 coins) external {
+        _pledge(device, address(0), usdcPerCoin, coins);
+    }
+
+    /// @notice Like `pledge`, but your money buys the stock you choose, for the pig's owner.
+    ///         You can hold one pledge per stock.
+    function pledgeStock(address device, address stock, uint96 usdcPerCoin, uint32 coins) external {
+        if (stock == address(0) || stock == address(usdc)) revert InvalidConfig();
+        if (coins != 0 && swap.priceOf(stock) == 0) revert NoPrice();
+        _pledge(device, stock, usdcPerCoin, coins);
+    }
+
+    function _pledge(address device, address stock, uint96 usdcPerCoin, uint32 coins) internal {
         if (_piggies[device].owner == address(0)) revert NotAdopted();
         Pledge[] storage list = _pledges[device];
         uint256 n = list.length;
         uint256 i;
-        while (i < n && list[i].sponsor != msg.sender) ++i;
+        while (i < n && !(list[i].sponsor == msg.sender && list[i].stock == stock)) ++i;
         if (coins == 0) {
             if (i == n) revert NoSuchPledge();
             _removePledge(list, i);
@@ -283,27 +308,31 @@ contract PiggyBank is ReentrancyGuard {
             if (usdcPerCoin < MIN_PLEDGE_PER_COIN) revert PledgeTooSmall();
             if (i == n) {
                 if (n >= MAX_PLEDGES) revert TooManyPledges();
-                list.push(Pledge(msg.sender, usdcPerCoin, coins));
+                list.push(Pledge(msg.sender, usdcPerCoin, coins, stock));
             } else {
                 list[i].usdcPerCoin = usdcPerCoin;
                 list[i].coinsLeft = coins;
             }
         }
-        emit Pledged(device, msg.sender, usdcPerCoin, coins);
+        emit Pledged(device, msg.sender, stock, usdcPerCoin, coins);
     }
 
-    /// @notice The owner can turn away a sponsor's pledge.
+    /// @notice The owner can turn away a sponsor: all of that sponsor's pledges on this pig.
     function removePledge(address device, address sponsor) external {
         _owned(device);
         Pledge[] storage list = _pledges[device];
-        for (uint256 i; i < list.length; ++i) {
+        bool found;
+        uint256 i;
+        while (i < list.length) {
             if (list[i].sponsor == sponsor) {
+                emit Pledged(device, sponsor, list[i].stock, 0, 0);
                 _removePledge(list, i);
-                emit Pledged(device, sponsor, 0, 0);
-                return;
+                found = true;
+            } else {
+                ++i;
             }
         }
-        revert NoSuchPledge();
+        if (!found) revert NoSuchPledge();
     }
 
     function pledges(address device) external view returns (Pledge[] memory) {
@@ -351,9 +380,14 @@ contract PiggyBank is ReentrancyGuard {
         out = swap.buy(stock, usdcIn, minOut, to);
     }
 
-    /// Pull each sponsor's match for `coins` coins. A sponsor who cannot pay is skipped and
-    /// keeps their pledge; they never block the owner's own purchase.
-    function _collectMatches(address device, uint64 coins) internal returns (uint256 matched) {
+    /// Pull each sponsor's match for `coins` coins. Money for the pig's own stock is returned
+    /// as `pooled`, to be bought in one go; a sponsor's own choice of stock is bought here and
+    /// counted in `apart`. A sponsor who cannot pay, or whose chosen stock the venue no longer
+    /// prices, is skipped and keeps their pledge; they never block the owner's own purchase.
+    function _collectMatches(address device, uint64 coins, address own, uint16 slippageBps, address owner)
+        internal
+        returns (uint256 pooled, uint256 apart)
+    {
         Pledge[] storage list = _pledges[device];
         uint256 i;
         while (i < list.length) {
@@ -361,16 +395,31 @@ contract PiggyBank is ReentrancyGuard {
             uint64 n = coins < pl.coinsLeft ? coins : pl.coinsLeft;
             uint256 amount = uint256(n) * pl.usdcPerCoin;
             address sponsor = pl.sponsor;
-            if (_tryPull(sponsor, amount)) {
-                matched += amount;
+            address stock = pl.stock;
+            bool separate = stock != address(0) && stock != own;
+            if ((!separate || _priced(stock)) && _tryPull(sponsor, amount)) {
                 pl.coinsLeft -= uint32(n);
                 emit Matched(device, sponsor, n, amount);
+                if (separate) {
+                    apart += amount;
+                    emit MatchedStock(device, sponsor, stock, n, amount, _buy(stock, amount, slippageBps, owner));
+                } else {
+                    pooled += amount;
+                }
                 if (pl.coinsLeft == 0) {
                     _removePledge(list, i);
                     continue; // the last pledge moved into slot i
                 }
             }
             ++i;
+        }
+    }
+
+    function _priced(address stock) internal view returns (bool) {
+        try swap.priceOf(stock) returns (uint256 price) {
+            return price != 0;
+        } catch {
+            return false;
         }
     }
 

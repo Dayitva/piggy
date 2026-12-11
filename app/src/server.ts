@@ -163,10 +163,11 @@ async function snapshot() {
   // What this piggy bank has received of its current stock: coins plus gifts.
   const holding =
     of("CoinsSettled").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n) +
-    of("Fed").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n);
+    of("Fed").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n) +
+    of("MatchedStock").filter((l) => same(l.args.stock, p.stock)).reduce((s, l) => s + l.args.stockOut!, 0n);
   // Gifts can be in any stock, so list what it has received besides its own.
   const otherSums = new Map<string, bigint>();
-  for (const l of [...of("CoinsSettled"), ...of("Fed")]) {
+  for (const l of [...of("CoinsSettled"), ...of("Fed"), ...of("MatchedStock")]) {
     if (same(l.args.stock, p.stock)) continue;
     const key = l.args.stock!.toLowerCase();
     otherSums.set(key, (otherSums.get(key) ?? 0n) + l.args.stockOut!);
@@ -187,7 +188,12 @@ async function snapshot() {
       amount: stockOf(sum), priceUsd, valueUsd: Number(stockOf(sum)) * priceUsd, own: same(addr, p.stock),
     };
   }).sort((a, b) => b.valueUsd - a.valueUsd || Number(b.own) - Number(a.own));
-  const today = block.timestamp / 86_400n;
+
+  const pledges = pledgeList.map((pl) => ({
+    sponsor: pl.sponsor, name: nameOf(pl.sponsor), usdPerCoin: usdcOf(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,
+    // what this sponsor's money buys: their own choice, or whatever the pig is set to
+    symbol: /^0x0+$/.test(pl.stock) ? info?.symbol ?? null : symbolOf(pl.stock),
+  }));  const today = block.timestamp / 86_400n;
   return {
     device,
     sim,
@@ -218,10 +224,8 @@ async function snapshot() {
     others,
     holdings,
     priceUsd: usdcOf(price),
-    pledges: pledgeList.map((pl) => ({
-      sponsor: pl.sponsor, name: nameOf(pl.sponsor), usdPerCoin: usdcOf(pl.usdcPerCoin), coinsLeft: pl.coinsLeft,
-    })),
-    sponsors: sponsorBoard(of("Matched"), pledgeList, nameOf, usdcOf),
+    pledges,
+    sponsors: sponsorBoard(of("Matched"), pledges, nameOf, usdcOf),
     friends: friends.map((f) => f.name),
     stocks: STOCKS.filter((s) => dep.stocks[s.ticker]).map((s) => ({ ticker: s.ticker, name: s.name })),
   };
@@ -233,7 +237,7 @@ async function snapshot() {
  */
 function sponsorBoard(
   matched: { args: { sponsor?: string; coins?: bigint | number; usdcIn?: bigint } }[],
-  standing: readonly { sponsor: string; usdcPerCoin: bigint; coinsLeft: number }[],
+  standing: { sponsor: string; usdPerCoin: number; coinsLeft: number; symbol: string | null }[],
   name: (a: string) => string | null, usd: (v: bigint) => number,
 ) {
   const paid = new Map<string, { coins: number; usdc: bigint }>();
@@ -245,9 +249,10 @@ function sponsorBoard(
   }
   for (const pl of standing) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usdc: 0n });
   return [...paid].map(([addr, sum]) => {
-    const pl = standing.find((x) => x.sponsor.toLowerCase() === addr);
-    return { sponsor: pl?.sponsor ?? addr, name: name(addr), coins: sum.coins, usd: usd(sum.usdc),
-      usdPerCoin: pl ? usd(pl.usdcPerCoin) : 0, coinsLeft: pl?.coinsLeft ?? 0 };
+    const mine = standing.filter((x) => x.sponsor.toLowerCase() === addr);
+    return { sponsor: mine[0]?.sponsor ?? addr, name: name(addr), coins: sum.coins, usd: usd(sum.usdc),
+      coinsLeft: mine.reduce((m, x) => Math.max(m, x.coinsLeft), 0),
+      standing: mine.map((x) => ({ usdPerCoin: x.usdPerCoin, coinsLeft: x.coinsLeft, symbol: x.symbol })) };
   }).sort((a, b) => b.usd - a.usd || b.coinsLeft - a.coinsLeft);
 }
 
@@ -266,6 +271,12 @@ function giftStock(ticker: unknown): Address | null {
 const matchesFor = (hash: Hex) =>
   of("Matched").filter((l) => l.transactionHash === hash)
     .map((l) => ({ sponsor: l.args.sponsor!, name: nameOf(l.args.sponsor!), usd: usdcOf(l.args.usdcIn!) }));
+// Sponsors who chose their own stock: what each bought in this settlement.
+const extrasFor = (hash: Hex) =>
+  of("MatchedStock").filter((l) => l.transactionHash === hash).map((l) => ({
+    sponsor: l.args.sponsor!, name: nameOf(l.args.sponsor!), usd: usdcOf(l.args.usdcIn!),
+    stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock),
+  }));
 const fedRow = (l: LogOf<"Fed">) => ({
   kind: "fed" as const, from: l.args.from!, name: nameOf(l.args.from!), usd: usdcOf(l.args.usdcIn!),
   stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock), note: l.args.note ?? "", hash: l.transactionHash,
@@ -282,7 +293,7 @@ async function history() {
         : {
             kind: "coins" as const, coins: Number(l.args.coins), settledTotal: Number(l.args.settledTotal),
             usd: usdcOf(l.args.usdcIn!), stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock),
-            hash: l.transactionHash, matches: matchesFor(l.transactionHash),
+            hash: l.transactionHash, matches: matchesFor(l.transactionHash), extras: extrasFor(l.transactionHash),
           });
 }
 
@@ -303,7 +314,7 @@ if (!watchOnly) await relay(t, relayerKey(), {
       type: "settled", kind: "coins",
       coins: Number(s.coins), settledTotal: Number(s.settledTotal),
       usd: usdcOf(s.usdcIn), stock: stockOf(s.stockOut), hash: s.hash,
-      matches: matchesFor(s.hash), ms, state,
+      matches: matchesFor(s.hash), extras: extrasFor(s.hash), ms, state,
     });
   },
   onSkip: async (why) => {
@@ -327,7 +338,7 @@ setInterval(async () => {
       const row = {
         coins: Number(l.args.coins), settledTotal: Number(l.args.settledTotal), usd: usdcOf(l.args.usdcIn!),
         stock: stockOf(l.args.stockOut!), symbol: symbolOf(l.args.stock), hash: l.transactionHash,
-        matches: matchesFor(l.transactionHash),
+        matches: matchesFor(l.transactionHash), extras: extrasFor(l.transactionHash),
       };
       send({ type: "coin", total: row.settledTotal, sig: null });
       const st = (state ??= await snapshot());
@@ -336,7 +347,7 @@ setInterval(async () => {
       t.send("piggy oink 3");
       t.send("piggy light green");
       send({ type: "fed", ...fedRow(l), state: (state ??= await snapshot()) });
-    } else if (l.eventName !== "CoinsSettled" && l.eventName !== "Matched") {
+    } else if (l.eventName !== "CoinsSettled" && l.eventName !== "Matched" && l.eventName !== "MatchedStock") {
       send({ type: "pledged", state: (state ??= await snapshot()) });
     }
   }
@@ -406,12 +417,22 @@ function feedTx(body: Record<string, unknown>) {
       : encodeFunctionData({ abi: piggyAbi, functionName: "feed", args: [device, usd, note] }),
   });
 }
-function pledgeTx(body: Record<string, unknown>) {
+// A pledge can name its stock. The pig's own stock (or none) means "whatever the pig buys".
+async function pledgeStock(ticker: unknown): Promise<Address | null> {
+  const stock = giftStock(ticker);
+  if (!stock) return null;
+  const p = await pub.readContract({ address: bank, abi: piggyAbi, functionName: "piggy", args: [device] });
+  return same(stock, p.stock) ? null : stock;
+}
+async function pledgeTx(body: Record<string, unknown>) {
   const per = toUsdc(amount(body.usdPerCoin, 0.01, 100, "amount per coin"));
   const coins = Math.round(amount(body.coins, 1, 1000, "number of coins"));
+  const stock = await pledgeStock(body.ticker);
   return walletSteps(body.from, per * BigInt(coins), {
     label: "Make the pledge",
-    data: encodeFunctionData({ abi: piggyAbi, functionName: "pledge", args: [device, per, coins] }),
+    data: stock
+      ? encodeFunctionData({ abi: piggyAbi, functionName: "pledgeStock", args: [device, stock, per, coins] })
+      : encodeFunctionData({ abi: piggyAbi, functionName: "pledge", args: [device, per, coins] }),
   });
 }
 
@@ -439,8 +460,11 @@ async function localFeed(body: Record<string, unknown>) {
 async function localPledge(body: Record<string, unknown>) {
   const per = toUsdc(amount(body.usdPerCoin, 0.01, 100, "amount per coin"));
   const coins = Math.round(amount(body.coins, 1, 1000, "number of coins"));
+  const stock = await pledgeStock(body.ticker);
   const f = await friendClient(body.who, per * BigInt(coins));
-  await wait(await f.wallet.writeContract({ address: bank, abi: piggyAbi, functionName: "pledge", args: [device, per, coins] }));
+  await wait(stock
+    ? await f.wallet.writeContract({ address: bank, abi: piggyAbi, functionName: "pledgeStock", args: [device, stock, per, coins] })
+    : await f.wallet.writeContract({ address: bank, abi: piggyAbi, functionName: "pledge", args: [device, per, coins] }));
 }
 
 // ---- owner controls: only when this machine's owner key really owns the pig

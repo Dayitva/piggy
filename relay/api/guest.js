@@ -3,7 +3,7 @@
 // goes to the pig's owner, and the physical pig still oinks.
 //   POST /api/guest  {"pig":"0x..","usd":5,"name":"Asha","note":"happy birthday","ticker":"AAPL"}
 //   ticker is optional: without it the gift buys the stock the pig is set to.
-//   POST /api/guest  {"kind":"pledge","pig":"0x..","usdPerCoin":1,"coins":10}
+//   POST /api/guest  {"kind":"pledge","pig":"0x..","usdPerCoin":1,"coins":10,"ticker":"AAPL"}
 //   pledges to match the pig's next coins, also in play money.
 import { parseUnits } from "viem";
 import { abi, dep, erc20, giftStock, isAddress, pub, reason, relayer } from "../lib/chain.js";
@@ -24,6 +24,7 @@ export default async function handler(req, res) {
       // "Match every coin": the relay becomes the sponsor, paying in play money
       per = Number(body.usdPerCoin); coins = Number(body.coins);
       if (![0.5, 1, 2, 5].includes(per) || ![5, 10, 25, 50].includes(coins)) return res.status(400).json({ ok: false, reason: "pick one of the listed amounts" });
+      try { stock = giftStock(body.ticker); } catch { return res.status(400).json({ ok: false, reason: "unknown stock" }); }
     } else {
       try { stock = giftStock(body.ticker); } catch { return res.status(400).json({ ok: false, reason: "unknown stock" }); }
       if (![1, 5, 10, 25].includes(Number(body.usd))) return res.status(400).json({ ok: false, reason: "pick 1, 5, 10 or 25" });
@@ -45,12 +46,18 @@ export default async function handler(req, res) {
 
     let call;
     if (isPledge) {
-      // one address can hold one pledge per pig, so play-money pledges at the same rate add up
+      // one address can hold one pledge per stock on a pig, so play-money pledges at the same rate add up
       const perUnits = parseUnits(String(per), 6);
       const list = await pub.readContract({ address: dep.bank, abi, functionName: "pledges", args: [device] });
-      const mine = list.find((p) => p.sponsor.toLowerCase() === account.address.toLowerCase());
+      // the pig's own stock (or none chosen) means "whatever the pig buys"
+      const pig = await pub.readContract({ address: dep.bank, abi, functionName: "piggy", args: [device] });
+      if (stock && stock.toLowerCase() === pig.stock.toLowerCase()) stock = null;
+      const slot = (stock ?? "0x0000000000000000000000000000000000000000").toLowerCase();
+      const mine = list.find((p) => p.sponsor.toLowerCase() === account.address.toLowerCase() && p.stock.toLowerCase() === slot);
       const total = Math.min(1000, coins + (mine && mine.usdcPerCoin === perUnits ? mine.coinsLeft : 0));
-      call = { address: dep.bank, abi, functionName: "pledge", args: [device, perUnits, total], account };
+      call = stock
+        ? { address: dep.bank, abi, functionName: "pledgeStock", args: [device, stock, perUnits, total], account }
+        : { address: dep.bank, abi, functionName: "pledge", args: [device, perUnits, total], account };
     } else {
       const name = clean(body.name, 20) || "A friend";
       const text = clean(body.note, 90);
