@@ -1,7 +1,7 @@
 // What the public page shows for one pig: its settings, holdings and its latest
 // purchases. Read-only, cached for a few seconds so many viewers cost one read of the chain.
 //   GET /api/pig?pig=0x..   (no pig given: the default one)
-import { dep, fedRow, isAddress, readPig, historyLogs, relayer, shares, symbolOf, usd } from "../lib/chain.js";
+import { dep, fedRow, isAddress, readPig, historyLogs, historySource, relayer, shares, symbolOf, usd } from "../lib/chain.js";
 
 export default async function handler(req, res) {
   try {
@@ -33,7 +33,7 @@ export default async function handler(req, res) {
         coins: sum.coins, usd: Math.round(sum.usd * 100) / 100, usdPerCoin: pl?.usdPerCoin ?? 0, coinsLeft: pl?.coinsLeft ?? 0 };
     }).sort((a, b) => b.usd - a.usd || b.coinsLeft - a.coinsLeft);
     res.setHeader("cache-control", "public, s-maxage=3, stale-while-revalidate=5");
-    return res.status(200).json({ state, history: history.slice(-40) });
+    return res.status(200).json({ state, history: history.slice(-40), historySource });
   } catch (e) {
     return res.status(500).json({ error: (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 160) });
   }

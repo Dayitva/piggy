@@ -87,23 +87,32 @@ export async function recentLogs(device, blocksBack) {
  * page still gets the recent part.
  */
 const LOG_INDEX = { 84532: "https://base-sepolia.blockscout.com/api" };
+let lastGood = []; // the explorer's last answer, kept while this function instance stays warm
+export let historySource = "node";
+async function explorerLogs() {
+  const api = LOG_INDEX[dep.chainId];
+  if (!api) return [];
+  const latest = await pub.getBlockNumber();
+  const from = latest > 600000n ? latest - 600000n : 0n; // about two weeks
+  const r = await fetch(`${api}?module=logs&action=getLogs&fromBlock=${from}&toBlock=latest&address=${dep.bank}`,
+    { signal: AbortSignal.timeout(6000), headers: { accept: "application/json", "user-agent": "piggy-relay" } });
+  if (!r.ok) throw new Error("explorer http " + r.status);
+  const rows = (await r.json()).result;
+  if (!Array.isArray(rows)) throw new Error("explorer gave no list");
+  return parseEventLogs({ abi, logs: rows.map((l) => ({
+    address: l.address, topics: l.topics.filter(Boolean), data: l.data, blockNumber: BigInt(l.blockNumber),
+    logIndex: Number(l.logIndex), transactionHash: l.transactionHash,
+  })) });
+}
 export async function historyLogs(device) {
   const recent = recentLogs(device, 1400);
-  let old = [];
   try {
-    const api = LOG_INDEX[dep.chainId];
-    if (api) {
-      const latest = await pub.getBlockNumber();
-      const from = latest > 600000n ? latest - 600000n : 0n; // about two weeks
-      const r = await fetch(`${api}?module=logs&action=getLogs&fromBlock=${from}&toBlock=latest&address=${dep.bank}`,
-        { signal: AbortSignal.timeout(4000) });
-      const rows = (await r.json()).result;
-      old = parseEventLogs({ abi, logs: (Array.isArray(rows) ? rows : []).map((l) => ({
-        address: l.address, topics: l.topics.filter(Boolean), data: l.data, blockNumber: BigInt(l.blockNumber),
-        logIndex: Number(l.logIndex), transactionHash: l.transactionHash,
-      })) }).filter((l) => same(l.args.device, device));
-    }
-  } catch { /* explorer unavailable: recent events only */ }
+    try { lastGood = await explorerLogs(); } catch { lastGood = await explorerLogs(); } // one retry
+    historySource = "explorer";
+  } catch (e) {
+    historySource = (lastGood.length ? "explorer (earlier answer): " : "node only: ") + String(e?.message ?? e).slice(0, 80);
+  }
+  const old = lastGood.filter((l) => same(l.args.device, device));
   const seen = new Map();
   for (const l of [...old, ...(await recent)]) seen.set(l.transactionHash + ":" + l.logIndex, l);
   return [...seen.values()]
