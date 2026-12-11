@@ -61,6 +61,19 @@
   .stage { position: relative; }
   .stage svg { width: 100%; height: auto; display: block; overflow: visible; }
   #pig { transform-origin: 260px 360px; transform-box: view-box; }
+  #pig-in { transform-origin: 260px 362px; transform-box: view-box; animation: breathe 4.2s ease-in-out infinite; }
+  #eye { transform-origin: center; transform-box: fill-box; animation: blink 5.5s infinite; }
+  #eye-happy { opacity: 0; }
+  #pig.happy #eye { opacity: 0; }
+  #pig.happy #eye-happy { opacity: 1; }
+  #tail { transform-origin: 100% 100%; transform-box: fill-box; animation: wag 3.4s ease-in-out infinite; }
+  #ear { transform-origin: 50% 100%; transform-box: fill-box; animation: twitch 7s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.012, .988); } }
+  @keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
+  @keyframes wag { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-9deg); } 80% { transform: rotate(6deg); } 90% { transform: rotate(-4deg); } }
+  @keyframes twitch { 0%, 86%, 100% { transform: rotate(0); } 90% { transform: rotate(7deg); } 94% { transform: rotate(-3deg); } }
+  .lede { max-width: 30em; margin: 18px auto 0; text-align: center; font-size: 18px; line-height: 1.45; color: var(--muted); text-wrap: balance; }
+  .lede b { color: var(--ink); font-weight: 600; }
   .gain {
     position: absolute; left: 47%; top: 16%; transform: translate(-50%, 0);
     font-family: var(--mono); font-weight: 700; font-size: 17px; color: var(--green);
@@ -164,8 +177,10 @@
   .fcard .msg { font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .fcard .msg.bad { color: var(--warn); }
   button:disabled { opacity: .55; cursor: default; }
-  .pledges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
-  .pledge { font-size: 15px; background: #fff3c9; border: 1px solid #e5cf86; border-radius: 999px; padding: 7px 14px; }
+  .why { margin: 0; color: var(--muted); font-size: 15.5px; line-height: 1.45; }
+  .pledges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pledges:empty { display: none; }
+  .pledge { font-size: 14.5px; background: #fff3c9; border: 1px solid #e5cf86; border-radius: 999px; padding: 7px 14px; }
   .pledge b { font-weight: 700; }
   .pledge .x { all: unset; cursor: pointer; margin-left: 8px; font-family: var(--mono); font-size: 12px; color: var(--warn); text-decoration: underline; }
   .pledge .x:focus-visible { outline: 2px solid var(--warn); outline-offset: 2px; }
@@ -204,6 +219,12 @@
   .empty { color: var(--muted); padding: 18px 0 8px; }
   .side h3 { margin: 0 0 8px; font-family: var(--mono); font-weight: 500; font-size: 11.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .side p { margin: 0 0 14px; font-size: 16px; line-height: 1.45; }
+  .parts { list-style: none; margin: 0 0 12px; padding: 0; font-size: 14.5px; line-height: 1.4; color: var(--muted); }
+  .parts li { padding: 7px 0; border-top: 1px dashed var(--line); }
+  .parts li:first-child { border-top: 0; padding-top: 0; }
+  .parts b { color: var(--ink); font-weight: 600; }
+  a.src { font-family: var(--mono); font-size: 12.5px; color: var(--ink); text-underline-offset: 3px; text-decoration-color: var(--line); }
+  a.src:hover { text-decoration-color: var(--ink); }
   .side .mono { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; line-height: 1.6; }
   .ids { margin-top: 30px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 6px 22px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .ids a { color: var(--ink); text-decoration-color: var(--line); text-underline-offset: 3px; }
@@ -231,6 +252,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     * { animation-duration: .001s !important; transition-duration: .001s !important; }
+    #pig-in, #eye, #tail, #ear { animation: none; }
   }
 </style>
 </head>
@@ -254,45 +276,70 @@
           <defs>
             <clipPath id="above-slot"><rect x="0" y="-400" width="520" height="499"/></clipPath>
             <clipPath id="body-clip"><ellipse cx="250" cy="215" rx="165" ry="125"/></clipPath>
+            <radialGradient id="g-body" cx="36%" cy="24%" r="85%">
+              <stop offset="0" stop-color="#fcd3db"/><stop offset=".5" stop-color="#f4abba"/><stop offset="1" stop-color="#e58aa0"/>
+            </radialGradient>
+            <linearGradient id="g-leg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4abba"/><stop offset="1" stop-color="#ec9bad"/></linearGradient>
+            <radialGradient id="g-halo" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#fffaf0" stop-opacity=".95"/><stop offset="1" stop-color="#fffaf0" stop-opacity="0"/></radialGradient>
           </defs>
-          <ellipse cx="262" cy="364" rx="178" ry="13" fill="rgba(60,40,10,.13)"/>
-          <g id="pig">
+          <circle cx="262" cy="214" r="212" fill="url(#g-halo)"/>
+          <ellipse cx="262" cy="365" rx="182" ry="12" fill="rgba(60,40,10,.14)"/>
+          <g id="pig"><g id="pig-in">
             <!-- tail -->
-            <path d="M93 196 C62 190 58 160 78 154 C96 150 100 172 84 174" fill="none" stroke="var(--pig-deep)" stroke-width="9" stroke-linecap="round"/>
+            <path id="tail" d="M92 204 C58 200 50 164 74 154 C96 146 106 172 86 178" fill="none" stroke="var(--pig-deep)" stroke-width="9" stroke-linecap="round"/>
             <!-- far legs -->
             <rect x="158" y="286" width="46" height="74" rx="19" fill="var(--pig-dark)"/>
+            <path d="M158 338 h46 v3 a19 19 0 0 1 -19 19 h-8 a19 19 0 0 1 -19 -19 z" fill="#b05c75"/>
             <rect x="322" y="286" width="46" height="74" rx="19" fill="var(--pig-dark)"/>
+            <path d="M322 338 h46 v3 a19 19 0 0 1 -19 19 h-8 a19 19 0 0 1 -19 -19 z" fill="#b05c75"/>
             <!-- far ear -->
-            <path d="M312 116 C308 84 324 66 348 68 C352 90 342 110 326 122 Z" fill="var(--pig-deep)"/>
+            <path d="M306 112 C298 78 314 54 344 56 C352 84 342 108 322 124 Z" fill="var(--pig-deep)"/>
             <!-- body -->
-            <ellipse cx="250" cy="215" rx="165" ry="125" fill="var(--pig)"/>
+            <ellipse cx="250" cy="215" rx="165" ry="125" fill="url(#g-body)"/>
             <g clip-path="url(#body-clip)">
-              <ellipse cx="240" cy="330" rx="200" ry="92" fill="var(--pig-dark)" opacity=".42"/>
-              <path d="M110 170 C128 118 180 96 228 100" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" opacity=".38"/>
+              <ellipse cx="236" cy="346" rx="210" ry="86" fill="#d9778f" opacity=".2"/>
+              <path d="M112 168 C130 118 180 96 226 99" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" opacity=".45"/>
+              <circle cx="104" cy="196" r="6" fill="#fff" opacity=".4"/>
             </g>
             <!-- near legs -->
-            <rect x="196" y="292" width="48" height="74" rx="20" fill="var(--pig)"/>
-            <rect x="286" y="292" width="48" height="74" rx="20" fill="var(--pig)"/>
-            <path d="M196 352 h48 v-6 a20 20 0 0 1 -48 0 z" fill="var(--pig-deep)" opacity=".0"/>
-            <!-- snout -->
-            <rect x="388" y="186" width="78" height="68" rx="31" fill="var(--pig-dark)"/>
-            <ellipse cx="447" cy="208" rx="5.5" ry="8" fill="var(--pig-deep)"/>
-            <ellipse cx="447" cy="232" rx="5.5" ry="8" fill="var(--pig-deep)"/>
-            <!-- cheek, eye, near ear -->
-            <circle cx="372" cy="226" r="17" fill="#ee8aa2" opacity=".5"/>
-            <circle cx="366" cy="172" r="8.5" fill="var(--ink)"/>
-            <circle cx="369" cy="169" r="2.6" fill="#fff"/>
-            <path d="M336 128 C328 92 344 68 374 68 C382 96 372 124 352 140 Z" fill="var(--pig-dark)"/><path d="M344 122 C340 100 350 84 366 80" fill="none" stroke="var(--pig-deep)" stroke-width="5" stroke-linecap="round" opacity=".55"/>
+            <rect x="196" y="292" width="48" height="74" rx="20" fill="url(#g-leg)"/>
+            <path d="M196 344 h48 v2 a20 20 0 0 1 -20 20 h-8 a20 20 0 0 1 -20 -20 z" fill="var(--pig-deep)"/>
+            <rect x="286" y="292" width="48" height="74" rx="20" fill="url(#g-leg)"/>
+            <path d="M286 344 h48 v2 a20 20 0 0 1 -20 20 h-8 a20 20 0 0 1 -20 -20 z" fill="var(--pig-deep)"/>
+            <!-- snout: a short barrel with a lighter face -->
+            <rect x="382" y="186" width="74" height="68" rx="32" fill="var(--pig-dark)"/>
+            <ellipse cx="447" cy="220" rx="25" ry="33" fill="#f2a3b5"/>
+            <ellipse cx="447" cy="220" rx="25" ry="33" fill="none" stroke="var(--pig-dark)" stroke-width="2"/>
+            <ellipse cx="440" cy="220" rx="4.5" ry="8.5" fill="var(--pig-deep)"/>
+            <ellipse cx="455" cy="220" rx="4.5" ry="8.5" fill="var(--pig-deep)"/>
+            <!-- smile, cheek -->
+            <path d="M374 258 C386 274 404 276 418 264" fill="none" stroke="var(--pig-deep)" stroke-width="5" stroke-linecap="round"/>
+            <ellipse cx="352" cy="232" rx="20" ry="15" fill="#ee7f9a" opacity=".45"/>
+            <!-- eye: open, and a happy squint for when a coin lands -->
+            <g id="eye">
+              <ellipse cx="366" cy="174" rx="10.5" ry="12" fill="var(--ink)"/>
+              <circle cx="370" cy="169" r="3.6" fill="#fff"/>
+              <circle cx="362.5" cy="178.5" r="1.6" fill="#fff" opacity=".8"/>
+            </g>
+            <path id="eye-happy" d="M354 178 C360 164 372 164 378 178" fill="none" stroke="var(--ink)" stroke-width="5.5" stroke-linecap="round"/>
+            <path d="M352 152 C360 146 370 146 378 150" fill="none" stroke="var(--pig-deep)" stroke-width="4" stroke-linecap="round" opacity=".7"/>
+            <!-- near ear -->
+            <g id="ear">
+              <path d="M330 126 C318 86 336 54 374 56 C386 90 374 124 348 142 Z" fill="var(--pig-dark)"/>
+              <path d="M340 122 C334 96 346 74 366 70 C372 92 364 112 350 126 Z" fill="var(--pig-deep)" opacity=".6"/>
+            </g>
             <!-- slot -->
+            <rect x="207" y="89" width="96" height="19" rx="9.5" fill="#e58aa0"/>
             <rect x="212" y="92" width="86" height="13" rx="6.5" fill="#5a2835"/>
             <rect x="218" y="95" width="74" height="4" rx="2" fill="#3c1822"/>
             <!-- stock tag on the belly -->
-            <g id="tag" transform="translate(236 232)">
+            <g id="tag" transform="translate(226 236)">
+              <rect x="-62" y="-22" width="124" height="50" rx="25" fill="rgba(90,40,53,.18)"/>
               <rect x="-62" y="-25" width="124" height="50" rx="25" fill="var(--card)" stroke="var(--ink)" stroke-width="2"/>
               <circle cx="-40" cy="0" r="8" id="tag-dot" fill="var(--accent)"/>
               <text id="tag-text" x="8" y="7" text-anchor="middle" font-family="JetBrains Mono, monospace" font-weight="700" font-size="19" fill="var(--ink)">—</text>
             </g>
-          </g>
+          </g></g>
           <g id="coins" clip-path="url(#above-slot)"></g>
         </svg>
         <div class="gain" id="gain"></div>
@@ -301,6 +348,7 @@
         <button id="drop">Drop a test coin</button>
         <span class="hint">or press space</span>
       </div>
+      <p class="lede" id="lede"></p>
     </div>
 
     <div>
@@ -359,10 +407,11 @@
           to each of the next
           <select id="pcoins" aria-label="Number of coins"><option>5</option><option selected>10</option><option>25</option><option>50</option></select>
           coins.</div>
+        <p class="why">You pay only when a real coin drops. The chip's signature on each coin is your proof that it did.</p>
+        <div class="pledges" id="pledges"></div>
         <div class="foot"><button type="submit" id="pledgebtn">Pledge</button><span class="msg" id="pledgemsg"></span></div>
       </form>
     </div>
-    <div class="pledges" id="pledges"></div>
   </section>
 
   <section class="lower">
@@ -373,6 +422,13 @@
     <div class="side">
       <h3>This piggy bank</h3>
       <p id="rule">—</p>
+      <h3>What's inside</h3>
+      <ul class="parts">
+        <li><b>Baochip-1x</b> catches each coin and signs the running total</li>
+        <li><b>ESP32</b> carries the signature out over Wi-Fi</li>
+        <li><b>Contract on Base</b> checks it and buys the stock</li>
+      </ul>
+      <a class="src" href="https://github.com/Dayitva/piggy" target="_blank" rel="noopener">Source and build guide on GitHub</a>
       <form class="owner" id="ownerform" hidden>
         <h3>Owner settings</h3>
         <label>Buys <select id="ostock"></select></label>
@@ -492,6 +548,9 @@ function render(s, bump) {
   $("budgetsub").textContent = sponsorOnly
     ? (sponsoredCoins ? "paid for by sponsors' pledges" : "no sponsor yet: coins are counted, nothing is bought")
     : `enough for ${coinsLeft} more coin${coinsLeft === 1 ? "" : "s"}`;
+  $("lede").innerHTML = sponsorOnly
+    ? `A real piggy bank on a desk. <b>A chip inside signs every coin</b>, and that signature makes a sponsor's pledge buy stock for the saver.`
+    : `A real piggy bank on a desk. <b>A chip inside signs every coin</b>, and a contract on Base turns each one into stock.`;
   $("rule").textContent = !s.adopted ? "Not set up yet."
     : sponsorOnly
       ? `The owner pays nothing. Each coin dropped in is proof for the sponsors, whose pledges buy ${s.symbol}` +
@@ -574,7 +633,7 @@ function addReceipt(r, fresh) {
       : `<span class="tx" title="${r.hash}">${short(r.hash, 8, 4)}</span>`) +
     (more ? `<span class="more">${more}</span>` : "");
   rows.prepend(row);
-  $("rcount").textContent = receipts + " so far";
+  $("rcount").textContent = state?.hosted ? "latest " + receipts : receipts + " so far";
 }
 
 // ---------- coin animation
@@ -598,6 +657,8 @@ function dropCoin(gift) {
   );
   setTimeout(() => {
     clink();
+    $("pig").classList.add("happy");
+    clearTimeout(dropCoin.t); dropCoin.t = setTimeout(() => $("pig").classList.remove("happy"), 1100);
     $("pig").animate(
       [{ transform: "scale(1,1)" }, { transform: "scale(1.04,.95)" }, { transform: "scale(.985,1.025)" }, { transform: "scale(1,1)" }],
       { duration: 420, easing: "cubic-bezier(.3,1.4,.5,1)" },
