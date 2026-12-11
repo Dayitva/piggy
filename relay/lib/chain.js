@@ -18,6 +18,7 @@ export const abi = parseAbi([
   "event CoinsSettled(address indexed device, address indexed owner, address indexed stock, uint64 coins, uint64 settledTotal, uint256 usdcIn, uint256 stockOut)",
   "event Fed(address indexed device, address indexed from, address indexed owner, address stock, uint256 usdcIn, uint256 stockOut, string note)",
   "event Matched(address indexed device, address indexed sponsor, uint64 coins, uint256 usdcIn)",
+  "event Pledged(address indexed device, address indexed sponsor, uint96 usdcPerCoin, uint32 coins)",
   "error BadSignature()", "error NotAdopted()", "error Paused()", "error NothingToSettle()", "error DailyCapReached()",
   "error NoPrice()", "error ZeroOutput()", "error ZeroAmount()", "error InvalidConfig()", "error NoteTooLong()", "error TooManyPledges()", "error PledgeTooSmall()",
   "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",

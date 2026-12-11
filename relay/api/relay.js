@@ -9,7 +9,7 @@
 //     -> {"ok":true,"coins":1,"usd":"1","settledTotal":123,"hash":"0x.."}
 //     -> {"ok":true,"already":true,"settledTotal":123}        nothing new to buy
 //     -> {"ok":false,"reason":"DailyCapReached"}              not bought; the coin stays owed
-//   GET  /api/relay?device=0x..  -> {"ok":true,"fed":["0xhash",...]}  gifts in the last ~5 minutes,
+//   GET  /api/relay?device=0x..  -> {"ok":true,"fed":["0xhash",...]}  gifts and new pledges in the last ~5 minutes,
 //                                   so the pig can oink when a friend feeds it
 //   GET  /api/relay              -> {"ok":true,"relay":"piggy",...}   health check
 import { formatUnits } from "viem";
@@ -55,7 +55,7 @@ export default async function handler(req, res) {
       if (isAddress(req.query.device)) {
         const logs = await recentLogs(req.query.device, 160);
         res.setHeader("cache-control", "public, s-maxage=2, stale-while-revalidate=3");
-        return res.status(200).json({ ok: true, fed: logs.filter((l) => l.eventName === "Fed").map((l) => l.transactionHash) });
+        return res.status(200).json({ ok: true, fed: logs.filter((l) => l.eventName === "Fed" || l.eventName === "Pledged").map((l) => l.transactionHash) });
       }
       return res.status(200).json({ ok: true, relay: "piggy", chainId: dep.chainId, bank: dep.bank, relayer: relayer().account.address });
     }
