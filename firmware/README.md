@@ -77,10 +77,21 @@ are set to supply.
 
 ## Power
 
-The board can be powered from its USB-C socket, or from 5 V on the **VSYS** pad (for example the
+Use the board's own USB-C socket. That is the setup that has been run and measured.
+
+In principle it can also take 5 V on the **VSYS** pad (for example the
 VIN pin of an ESP32 dev board that is itself on USB). VSYS sits behind a diode from the USB
 socket. Do not feed the VBUS or 3.3V pads: VBUS is wired straight to the USB socket, and 3.3V
 is the regulator's output.
+
+Sharing one supply this way was tried once, through a solderless jumper, and was not stable: the
+board started, then restarted repeatedly, and afterwards did not start from a cold plug-in until
+it had been brought up once through the bootloader (hold PROG while plugging in). Nothing was
+damaged. With soldered connections it may be fine; with pins resting in holes, give each board
+its own cable.
+
+If the board ever fails to appear on USB, hold PROG while plugging it in. The bootloader does
+not depend on the firmware, and `boot` on its serial console (or `./flash.sh`) starts it again.
 
 ## Two permanent options
 
