@@ -1,5 +1,5 @@
 // Shared by the hosted functions: chain clients, the contract interface, and reading a pig.
-import { createPublicClient, createWalletClient, defineChain, formatUnits, http, parseAbi } from "viem";
+import { createPublicClient, createWalletClient, defineChain, formatUnits, http, parseAbi, parseEventLogs } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import dep from "./deployment.js";
 
@@ -76,6 +76,36 @@ export async function recentLogs(device, blocksBack) {
   const found = await Promise.all(ranges.map(([fromBlock, toBlock]) =>
     pub.getContractEvents({ address: dep.bank, abi, fromBlock, toBlock })));
   return found.flat().filter((l) => same(l.args.device, device))
+    .sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1));
+}
+
+/**
+ * A pig's whole purchase history. The public node only looks back a few hundred blocks per
+ * query, so older events come from the block explorer's log index (test network only), and the
+ * last few minutes from the node itself, which is never behind. If the explorer is down, the
+ * page still gets the recent part.
+ */
+const LOG_INDEX = { 84532: "https://base-sepolia.blockscout.com/api" };
+export async function historyLogs(device) {
+  const recent = recentLogs(device, 1400);
+  let old = [];
+  try {
+    const api = LOG_INDEX[dep.chainId];
+    if (api) {
+      const latest = await pub.getBlockNumber();
+      const from = latest > 600000n ? latest - 600000n : 0n; // about two weeks
+      const r = await fetch(`${api}?module=logs&action=getLogs&fromBlock=${from}&toBlock=latest&address=${dep.bank}`,
+        { signal: AbortSignal.timeout(4000) });
+      const rows = (await r.json()).result;
+      old = parseEventLogs({ abi, logs: (Array.isArray(rows) ? rows : []).map((l) => ({
+        address: l.address, topics: l.topics.filter(Boolean), data: l.data, blockNumber: BigInt(l.blockNumber),
+        logIndex: Number(l.logIndex), transactionHash: l.transactionHash,
+      })) }).filter((l) => same(l.args.device, device));
+    }
+  } catch { /* explorer unavailable: recent events only */ }
+  const seen = new Map();
+  for (const l of [...old, ...(await recent)]) seen.set(l.transactionHash + ":" + l.logIndex, l);
+  return [...seen.values()]
     .sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1));
 }
 
