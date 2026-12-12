@@ -1,7 +1,7 @@
 {
   "chainId": 84532,
   "contracts": {
-    "PiggyBank": "0x66E05f9735820E0617cf798742D2466E0FcaA029"
+    "PiggyBank": "0xea27fb28C4DF5e356399625c977AD6995109955E"
   },
   "stocks": {
     "AAPL": "0x0b6C14cb6Fb96f53bfC86bc14f3952812dCF96D9",

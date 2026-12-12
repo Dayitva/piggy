@@ -25,11 +25,14 @@ export default async function handler(req, res) {
     const paid = new Map();
     for (const m of matched) {
       const key = m.args.sponsor.toLowerCase();
-      const sum = paid.get(key) ?? { coins: 0, usd: 0 };
-      sum.coins += Number(m.args.coins); sum.usd += usd(m.args.usdcIn);
+      const sum = paid.get(key) ?? { coins: 0, usd: 0, perTx: new Map() };
+      // one sponsor can match the same coins with pledges in several stocks: count those coins once
+      const before = sum.perTx.get(m.transactionHash) ?? 0, now = Math.max(before, Number(m.args.coins));
+      sum.perTx.set(m.transactionHash, now);
+      sum.coins += now - before; sum.usd += usd(m.args.usdcIn);
       paid.set(key, sum);
     }
-    for (const pl of state.pledges) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usd: 0 });
+    for (const pl of state.pledges) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usd: 0, perTx: new Map() });
     state.sponsors = [...paid].map(([addr, sum]) => {
       const mine = state.pledges.filter((x) => x.sponsor.toLowerCase() === addr);
       return { sponsor: mine[0]?.sponsor ?? addr, name: relayerAddress && addr === relayerAddress.toLowerCase() ? "Play-money sponsors" : null,

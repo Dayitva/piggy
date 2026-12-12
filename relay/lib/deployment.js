@@ -4,7 +4,7 @@ export default {
   "chainName": "Base Sepolia testnet",
   "explorer": "https://sepolia.basescan.org",
   "rpcUrl": "https://sepolia.base.org",
-  "bank": "0x66E05f9735820E0617cf798742D2466E0FcaA029",
+  "bank": "0xea27fb28C4DF5e356399625c977AD6995109955E",
   "usdc": "0xACE5B402A50E9a818A63BE36459b0Ff2Bb8Bc13E",
   "swap": "0xA713a2FbB21bd5696329962503D91c8510d355Eb",
   "defaultPig": "0xae617f53dd0e709573f5e030f26f9064e8f3ee19",

@@ -237,18 +237,21 @@ async function snapshot() {
  * promised. Built from the contract's Matched events plus the pledges standing now.
  */
 function sponsorBoard(
-  matched: { args: { sponsor?: string; coins?: bigint | number; usdcIn?: bigint } }[],
+  matched: { transactionHash: string | null; args: { sponsor?: string; coins?: bigint | number; usdcIn?: bigint } }[],
   standing: { sponsor: string; usdPerCoin: number; coinsLeft: number; symbol: string | null }[],
   name: (a: string) => string | null, usd: (v: bigint) => number,
 ) {
-  const paid = new Map<string, { coins: number; usdc: bigint }>();
+  const paid = new Map<string, { coins: number; usdc: bigint; perTx: Map<string, number> }>();
   for (const l of matched) {
     const key = l.args.sponsor!.toLowerCase();
-    const sum = paid.get(key) ?? { coins: 0, usdc: 0n };
-    sum.coins += Number(l.args.coins); sum.usdc += l.args.usdcIn!;
+    const sum = paid.get(key) ?? { coins: 0, usdc: 0n, perTx: new Map() };
+    // one sponsor can match the same coins with pledges in several stocks: count those coins once
+    const tx = l.transactionHash ?? "", before = sum.perTx.get(tx) ?? 0, now = Math.max(before, Number(l.args.coins));
+    sum.perTx.set(tx, now);
+    sum.coins += now - before; sum.usdc += l.args.usdcIn!;
     paid.set(key, sum);
   }
-  for (const pl of standing) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usdc: 0n });
+  for (const pl of standing) if (!paid.has(pl.sponsor.toLowerCase())) paid.set(pl.sponsor.toLowerCase(), { coins: 0, usdc: 0n, perTx: new Map() });
   return [...paid].map(([addr, sum]) => {
     const mine = standing.filter((x) => x.sponsor.toLowerCase() === addr);
     return { sponsor: mine[0]?.sponsor ?? addr, name: name(addr), coins: sum.coins, usd: usd(sum.usdc),
