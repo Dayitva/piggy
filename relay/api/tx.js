@@ -3,7 +3,7 @@
 //   POST /api/tx  {"kind":"feed","pig":"0x..","from":"0x..","usd":5,"note":"..."}
 //   POST /api/tx  {"kind":"pledge","pig":"0x..","from":"0x..","usdPerCoin":1,"coins":10}
 import { encodeFunctionData, parseUnits, toHex } from "viem";
-import { abi, dep, erc20, giftStock, isAddress, pub } from "../lib/chain.js";
+import { abi, dep, erc20, giftStock, isAddress, pub, withBuilderCode } from "../lib/chain.js";
 
 const amount = (v, min, max, what) => {
   const n = Number(v);
@@ -49,6 +49,7 @@ export default async function handler(req, res) {
     if (balance < need) steps.push({ label: "Get test dollars", to: dep.usdc, data: encodeFunctionData({ abi: erc20, functionName: "mint", args: [body.from, need - balance + parseUnits("100", 6)] }) });
     if (allowance < need) steps.push({ label: "Allow the piggy bank to take the payment", to: dep.usdc, data: encodeFunctionData({ abi: erc20, functionName: "approve", args: [dep.bank, need] }) });
     steps.push({ label: action.label, to: dep.bank, data: action.data });
+    for (const step of steps) step.data = withBuilderCode(step.data);
     return res.status(200).json({
       chain: {
         chainId: toHex(dep.chainId), chainName: dep.chainName, rpcUrls: [dep.rpcUrl],

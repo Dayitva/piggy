@@ -1,10 +1,16 @@
 // Shared by the hosted functions: chain clients, the contract interface, and reading a pig.
-import { createPublicClient, createWalletClient, defineChain, formatUnits, http, parseAbi, parseEventLogs } from "viem";
+import { concat, createPublicClient, createWalletClient, defineChain, formatUnits, http, parseAbi, parseEventLogs, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import dep from "./deployment.js";
 
 export { dep };
 export const NO_DAILY_LIMIT = 4_294_967_295;
+
+// Base Builder Code (ERC-8021): appended to every transaction sent or prepared here, so Base
+// can attribute it to the project. The code as ASCII, its length, schema id 0, then the marker.
+export const BUILDER_CODE = process.env.PIGGY_BUILDER_CODE || "bc_4528vzrb";
+export const BUILDER_SUFFIX = concat([toHex(BUILDER_CODE), toHex(BUILDER_CODE.length, { size: 1 }), "0x00", "0x80218021802180218021802180218021"]);
+export const withBuilderCode = (data) => concat([data, BUILDER_SUFFIX]);
 
 export const abi = parseAbi([
   "struct Piggy { address owner; uint64 settled; bool paused; address stock; uint96 usdcPerCoin; uint32 maxCoinsPerDay; uint16 maxSlippageBps; uint64 day; uint32 coinsToday; }",
@@ -45,7 +51,7 @@ export function relayer() {
   const key = process.env.RELAYER_KEY;
   if (!key) throw new Error("relay is not configured");
   const account = privateKeyToAccount(key.startsWith("0x") ? key : `0x${key}`);
-  return { account, wallet: createWalletClient({ chain, transport: http(), account }) };
+  return { account, wallet: createWalletClient({ chain, transport: http(), account, dataSuffix: BUILDER_SUFFIX }) };
 }
 
 export function relayerAddress() {

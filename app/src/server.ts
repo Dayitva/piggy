@@ -15,6 +15,7 @@ import { STOCKS, STOCK_DECIMALS, USDC_DECIMALS, stockByTicker, type Ticker } fro
 import { erc20Abi, piggyAbi, swapAbi } from "./abi";
 import { LOCAL_FRIENDS, chainId, chainName, explorer, isLocal, loadDeployment, ownerKey, relayerKey, rpcUrl } from "./config";
 import { NO_DAILY_LIMIT, ask, clients, relay } from "./piggy";
+import { withBuilderCode } from "./builder";
 import { findBoardPort, serialTransport, simTransport, type Transport } from "./transport";
 
 const PORT = Number(process.env.PORT ?? 3005);
@@ -397,6 +398,7 @@ async function walletSteps(from: unknown, need: bigint, action: { label: string;
     });
   }
   steps.push({ label: action.label, to: bank, data: action.data });
+  for (const step of steps) step.data = withBuilderCode(step.data);
   return {
     chain: {
       chainId: toHex(chainId()), chainName: chainName(), rpcUrls: [rpcUrl()],

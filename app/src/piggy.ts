@@ -10,6 +10,7 @@ import {
   type Hex,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { BUILDER_SUFFIX } from "./builder";
 import { STOCK_DECIMALS, USDC_DECIMALS, stockByTicker, type Ticker } from "./stocks";
 import { erc20Abi, piggyAbi } from "./abi";
 import { chainId, loadDeployment, rpcUrl } from "./config";
@@ -27,7 +28,7 @@ export function clients(key: Hex) {
   return {
     account,
     pub: createPublicClient({ chain, transport: http() }),
-    wallet: createWalletClient({ chain, transport: http(), account }),
+    wallet: createWalletClient({ chain, transport: http(), account, dataSuffix: BUILDER_SUFFIX }),
   };
 }
 
